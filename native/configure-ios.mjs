@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, readFileSync, writeFileSync, readdirSync, rmSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { addKeepAwake } from './keep-awake-swift.mjs';
+import { addShareFile } from './share-file-swift.mjs';
 
 const app = 'ios/App/App';
 const plist = join(app, 'Info.plist');
@@ -45,9 +46,10 @@ if (existsSync(storyboard)) {
   writeFileSync(storyboard, xml);
 }
 
-// Keep the screen on while a comic is open (see keep-awake-swift.mjs).
+// Keep the screen on while a comic is open (see keep-awake-swift.mjs), and let
+// the web app hand a file to Mail or the share sheet (see share-file-swift.mjs).
 const delegatePath = join(app, 'AppDelegate.swift');
-writeFileSync(delegatePath, addKeepAwake(readFileSync(delegatePath, 'utf8')));
+writeFileSync(delegatePath, addShareFile(addKeepAwake(readFileSync(delegatePath, 'utf8'))));
 
 // Version shown in TestFlight: the web app's version.
 const version = (() => { try { return JSON.parse(readFileSync('../package.json', 'utf8')).version; } catch { return '1.0.0'; } })();

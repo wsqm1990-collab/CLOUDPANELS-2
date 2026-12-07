@@ -141,6 +141,18 @@ function remoteKey(document, files, comic) {
 }
 const newer = (a, b) => typeof a === 'string' && (typeof b !== 'string' || a > b);
 export function emptySyncDocument() { return { v: 1, progress: {} }; }
+
+/** How often, while a comic is open, its place goes to the other devices. */
+export const READING_SYNC_MS = 180000;
+/**
+ * While a comic is open: whether its place should go out now. Only when the
+ * app is in view, something changed, no sync is running, the reader is not in
+ * the middle of turning, loading or a touch, and the last sync (or the last
+ * try, when it failed) is a few minutes old.
+ */
+export function readingSyncDue({ visible, dirty, syncing, reading, readerBusy, lastAt = 0, triedAt = 0, now = Date.now(), every = READING_SYNC_MS } = {}) {
+  return Boolean(visible && dirty && !syncing && reading && !readerBusy && now - Math.max(Number(lastAt) || 0, Number(triedAt) || 0) >= every);
+}
 function cleanDocument(value) {
   const progress = value && typeof value === 'object' && value.v === 1 && value.progress && typeof value.progress === 'object' && !Array.isArray(value.progress) ? value.progress : {};
   const out = emptySyncDocument();

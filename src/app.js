@@ -4,7 +4,8 @@ import {openAccountGate, showAccountSettings} from './account-gate.js';
 import {MegaConnection} from './mega.js';
 import {createReaderController} from './reader-ui.js';
 import {CoverService} from './covers.js';
-import {createCloudSync, syncReadingPositions} from './cloud-sync.js';
+import {createCloudSync, syncReadingPositions, readingSyncDue} from './cloud-sync.js';
+import {reportPdf, reportLines} from './report-pdf.js';
 import {OfflineLibrary} from './offline.js';
 import {streamToCbz,verifyCbz} from './convert.js';
 import {clearArchiveListings} from './reader.js';
@@ -54,6 +55,10 @@ Object.assign(copy['pt-BR'],{viewLabel:'Visualização',viewGrid:'Grade',viewRac
 Object.assign(copy.es,{viewLabel:'Vista',viewGrid:'Cuadrícula',viewRacks:'Estantería',rackContinue:'Seguir leyendo',rackUpNext:'Tu próxima lectura',rackHere:'En esta carpeta',rackOpen:'Abrir carpeta',rackSeeAll:'Ver todo',rackFrom:'De {folder}',rackPage:'Página {page} de {count}',rackContinueButton:'Continuar',rackSomeRead:'{count} historias · {read} leídas',rackAllRead:'{count} historias · todas leídas'});
 Object.assign(copy.en,{syncPaused:'Sync between devices is paused while it is being fixed. Nothing is written to your MEGA. To move your reading to another device, use Export backup here and Import backup on the other device.',diagTitle:'Diagnostics',diagDetail:'If something fails, copy this report and send it to whoever is fixing the app. It contains error messages only — no passwords, keys or comic files.',diagCopy:'Copy report',diagCopied:'Report copied.',diagEmpty:'No problems recorded.'});
 Object.assign(copy['pt-BR'],{syncPaused:'A sincronização entre aparelhos está pausada enquanto é corrigida. Nada é gravado no seu MEGA. Para levar sua leitura para outro aparelho, use Exportar backup aqui e Importar backup no outro.',diagTitle:'Diagnóstico',diagDetail:'Se algo falhar, copie este relatório e envie para quem está corrigindo o app. Ele contém só mensagens de erro — nenhuma senha, chave ou arquivo de quadrinho.',diagCopy:'Copiar relatório',diagCopied:'Relatório copiado.',diagEmpty:'Nenhum problema registrado.'});
+// Diagnostics: the report as a PDF, ready to e-mail.
+Object.assign(copy.en,{diagSend:'Email report',diagDetail:'If something fails, email this report (a PDF) or copy it, and send it to whoever is fixing the app. It contains error messages and timings only — no passwords, keys or comic files.',diagMailBody:'CloudPanels diagnostic report ({device}, {version}, {time}). The PDF is attached: only error messages and timings — no passwords, keys or comic files.',diagSaved:'Report saved as a PDF.',diagSendFailed:'Could not prepare the report.'});
+Object.assign(copy['pt-BR'],{diagSend:'Enviar por e-mail',diagDetail:'Se algo falhar, envie este relatório por e-mail (em PDF) ou copie, e mande para quem está corrigindo o app. Ele contém só mensagens de erro e tempos — nenhuma senha, chave ou arquivo de quadrinho.',diagMailBody:'Relatório de diagnóstico do CloudPanels ({device}, {version}, {time}). O PDF vai anexado: só mensagens de erro e tempos — nenhuma senha, chave ou arquivo de quadrinho.',diagSaved:'Relatório salvo em PDF.',diagSendFailed:'Não foi possível preparar o relatório.'});
+Object.assign(copy.es,{diagSend:'Enviar por correo',diagMailBody:'Informe de diagnóstico de CloudPanels ({device}, {version}, {time}). El PDF va adjunto: solo mensajes de error y tiempos — ninguna contraseña, clave ni archivo de cómic.',diagSaved:'Informe guardado en PDF.',diagSendFailed:'No se pudo preparar el informe.'});
 
 Object.assign(copy.en,{megaConnecting:'Connecting to MEGA… the story opens in a moment.',resumeListening:'The phone closed CloudPanels while it was reading aloud. This is the same page: tap Listen to go on.'});
 Object.assign(copy['pt-BR'],{megaConnecting:'Conectando ao MEGA… a história abre em instantes.',resumeListening:'O celular fechou o CloudPanels enquanto ele lia em voz alta. Esta é a mesma página: toque em Ouvir para continuar.'});
@@ -91,6 +96,28 @@ perf.mark('app-start');
 window.addEventListener('error',event=>diag('window',event.error||event.message));
 window.addEventListener('unhandledrejection',event=>diag('promise',event.reason));
 window.addEventListener('cloudpanels-error',event=>diag(event.detail?.where||'reader',event.detail?.error,event.detail?.extra));
+// ---- Black box: every few seconds, a short note of what the app is doing (no
+// comic names). If the app ends without going to the background first (it froze
+// and was closed, or it crashed), the next start puts that last note in the
+// diagnostics. A long freeze the app comes out of is noted there too.
+const BLACK_BOX_KEY='cloudpanels-black-box-v1';
+let blackBoxReader=()=>null;
+function keepBlackBox(alive){try{localStorage.setItem(BLACK_BOX_KEY,JSON.stringify({alive,at:new Date().toISOString(),uptime:Math.round(performance.now()),version:document.querySelector('.sidebar-version span')?.textContent||'',visible:document.visibilityState,labels:perf.labels(),reader:blackBoxReader(),stalls:perf.stalls.slice(-6),long:perf.long.slice(-6),marks:perf.marks.slice(-10)}));}catch{}}
+(()=>{
+  let previous=null;try{previous=JSON.parse(localStorage.getItem(BLACK_BOX_KEY)||'null');}catch{}
+  if(previous?.alive===true)diag('ended-unexpectedly','The app ended without going to the background first: it froze and was closed, was closed from the app switcher, or crashed. Its last note is attached.',previous);
+  keepBlackBox(true);
+  let last=performance.now(),noted=0;
+  setInterval(()=>{
+    const now=performance.now(),late=now-last-4000;last=now;
+    if(document.visibilityState!=='visible')return;
+    if(late>3000&&Date.now()-noted>60000){noted=Date.now();diag('frozen',`The app did not respond (or the system paused it) for at least ${Math.round(late/1000)} seconds.`,{labels:perf.labels(),focus:document.hasFocus?.(),reader:blackBoxReader()});}
+    keepBlackBox(true);
+  },4000);
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')keepBlackBox(false);else{last=performance.now();keepBlackBox(true);}});
+  window.addEventListener('pagehide',()=>keepBlackBox(false));
+  window.addEventListener('pageshow',()=>{last=performance.now();keepBlackBox(true);});
+})();
 function diagnosticsEntries(){try{const list=JSON.parse(localStorage.getItem(DIAG_KEY)||'[]');return Array.isArray(list)?list:[];}catch{return [];}}
 // Problems recorded (newest first), what read aloud did (newest first) and
 // the speed report of this session (timings and counts only). Short enough to
@@ -126,6 +153,29 @@ function diagnosticsReport(limit=14000){
   }
   return text;
 }
+// The report as a PDF, ready to e-mail. In the iPad app, Mail opens with it
+// attached and the sync account's address filled in (the share sheet when Mail
+// is not set up); elsewhere the share sheet, or else it is saved as a file.
+// (Made at once, with no waiting: sharing must follow the tap straight away.)
+function deviceName(){const ua=navigator.userAgent||'';return /iPad/.test(ua)||(/Macintosh/.test(ua)&&navigator.maxTouchPoints>1)?'iPad':/iPhone/.test(ua)?'iPhone':/Android/.test(ua)?'Android':'computer';}
+function bytesBase64(bytes){let text='';for(let at=0;at<bytes.length;at+=0x8000)text+=String.fromCharCode.apply(null,bytes.subarray(at,at+0x8000));return btoa(text);}
+function sendReport(){
+  try{
+    const text=diagnosticsReport(90000),report=JSON.parse(text),now=new Date(),device=deviceName();
+    const version=report.version||'',time=now.toLocaleString(store.state.settings.language==='en'?'en-US':store.state.settings.language,{dateStyle:'short',timeStyle:'short'});
+    const subject=`CloudPanels — ${t('diagTitle')} — ${device} — ${time}`,body=t('diagMailBody',{device,version,time});
+    const bytes=reportPdf({title:subject,lines:reportLines(report,{made:now,device}),attachment:text,created:now});
+    const stamp=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}-${String(now.getHours()).padStart(2,'0')}${String(now.getMinutes()).padStart(2,'0')}`;
+    const name=`CloudPanels-diagnostics-${device}-${stamp}.pdf`;
+    const native=(()=>{try{return globalThis.webkit?.messageHandlers?.shareFile||null;}catch{return null;}})();
+    if(native){native.postMessage({name,mime:'application/pdf',data:bytesBase64(bytes),subject,text:body,to:cloud?.signedIn&&cloud.email?[cloud.email]:[],mail:true});return;}
+    const file=new File([bytes],name,{type:'application/pdf'});
+    let shareable=false;try{shareable=Boolean(navigator.canShare?.({files:[file]}));}catch{}
+    if(shareable){navigator.share({files:[file],title:subject,text:body}).catch(error=>{if(error?.name!=='AbortError')saveReport(file);});return;}
+    saveReport(file);
+  }catch(error){diag('report-pdf',error);toast(t('diagSendFailed'));}
+}
+function saveReport(file){const url=URL.createObjectURL(file),link=element('a',{href:url,download:file.name});document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);toast(t('diagSaved'));}
 let appReady=false,persistenceErrorPending=false;
 const accounts = getNativeAccounts();
 let accountProfile = await openAccountGate({client:accounts});perf.mark('gate');
@@ -243,6 +293,7 @@ const reader = createReaderController({
     }).catch(()=>{});
   }
 });
+blackBoxReader=()=>reader.snapshot?.()||null;
 for (const [language, values] of Object.entries({
   en: {markUnread: 'Mark as unread', readSaved: 'Marked as read. Your place is saved.', unreadSaved: 'Marked as unread.'},
   'pt-BR': {markUnread: 'Marcar como não lido', readSaved: 'Marcado como lido. Sua posição está salva.', unreadSaved: 'Marcado como não lido.'},
@@ -1137,7 +1188,7 @@ function renderSettings() {
     settingRow(t('clearBuffer'),formatBytes(reader.bufferedBytes||0),action(t('clearBuffer'),()=>{reader.clearBuffer();demoFiles.clear();clearArchiveListings();toast(t('bufferCleared'));render();},'button secondary compact')),
     settingRow(t('clearCovers'),t('coversDetail'),action(t('clearCovers'),async()=>{releaseCoverView();await covers.clear();await reader.clearThumbnails?.();toast(t('coversCleared'));render();},'button secondary compact')),
     cloud.configured?cloudSyncRow():element('div',{class:'settings-row'},element('div',{},element('h3',{text:t('syncTitle')}),text(t('syncDetail')),element('p',{class:'muted','data-sync-status':'1',text:syncStatusText(),style:'margin-top:6px;color:var(--lime,#c5ef62)'})),action(t('syncNow'),()=>{if(!mega.canSync){toast(t('syncNeedsAccount'));return;}void syncWithMega({pull:true,announce:true});},'button secondary compact')),
-    settingRow(t('diagTitle'),diagnosticsEntries().length||aloudEvents().length?t('diagDetail'):t('diagEmpty'),action(t('diagCopy'),async()=>{const report=diagnosticsReport();try{await navigator.clipboard.writeText(report);toast(t('diagCopied'));}catch{const {body}=openModal(t('diagTitle'));const area=element('textarea',{class:'input',rows:12,readonly:true});area.value=report;body.append(area);area.select();}},'button secondary compact')),
+    settingRow(t('diagTitle'),diagnosticsEntries().length||aloudEvents().length?t('diagDetail'):t('diagEmpty'),element('div',{class:'row'},action(t('diagSend'),()=>sendReport(),'button secondary compact'),action(t('diagCopy'),async()=>{const report=diagnosticsReport();try{await navigator.clipboard.writeText(report);toast(t('diagCopied'));}catch{const {body}=openModal(t('diagTitle'));const area=element('textarea',{class:'input',rows:12,readonly:true});area.value=report;body.append(area);area.select();}},'button secondary compact'))),
     offline.available?settingRow(t('offlineStorage'),t('offlineStorageDetail',{count:offline.ids.size,size:formatBytes(offline.totalBytes)}),action(t('clearOffline'),async()=>{for(const id of [...offline.ids.keys()])await offline.remove(id).catch(()=>{});toast(t('offlineCleared'));render();},'button secondary compact',{disabled:!offline.ids.size})):'');
   main.append(settings,element('section',{class:'card section'},element('h3',{text:t('backup')}),text(t('backupDetail')),element('div',{class:'row',style:'margin-top:17px'},action(t('exportBackup'),exportBackup),action(t('importBackup'),importBackup))),
     element('section',{class:'card section'},element('h3',{text:t('cloudConnection')}),text(t('cloudConnectionDetail')),element('div',{class:'row',style:'margin-top:17px'},action(mega.connected?t('manageMega'):t('connectMega'),openConnection,'button primary'),mega.connected?action(t('disconnect'),disconnect,'button secondary'):null)),
@@ -1344,7 +1395,7 @@ function cloudStatusText(){
   const when=cloudState.busy?ct('syncing'):cloudState.failed?ct('failed',{reason:cloudState.failed}):cloudState.lastAt?ct('syncedAt',{time:new Date(cloudState.lastAt).toLocaleTimeString(store.state.settings.language==='en'?'en-US':store.state.settings.language,{hour:'2-digit',minute:'2-digit'})}):ct('notYet');
   return ct('signedIn',{email:cloud.email})+' · '+when;
 }
-async function cloudSyncNow({announce=false}={}){
+async function cloudSyncNow({announce=false,quiet=false}={}){
   if(!cloud.configured||!cloud.signedIn)return false;
   if(cloudState.busy){scheduleCloudSync(5000);return false;}
   clearTimeout(cloudState.timer);cloudState.timer=null;
@@ -1357,8 +1408,10 @@ async function cloudSyncNow({announce=false}={}){
     if(announce)toast((applied===1?ct('doneOne'):applied?ct('done',{count:applied}):ct('doneNone'))+(collections?' '+ct('collectionsDone',{count:collections}):''));
     return true;
   }catch(error){
-    cloudState.dirty=cloudState.dirty||dirty;cloudState.failed=cloudReason(error);diag('cloud-sync',error);
-    if(announce||error?.code==='SIGNED_OUT')toast(cloudState.failed);
+    // (While reading, the same failure again is not noted again.)
+    const reason=cloudReason(error),again=quiet&&reason===cloudState.failed;
+    cloudState.dirty=cloudState.dirty||dirty;cloudState.failed=reason;if(!again)diag('cloud-sync',error);
+    if(announce||(error?.code==='SIGNED_OUT'&&!quiet))toast(cloudState.failed);
     if(error?.code==='SIGNED_OUT'&&view==='settings')render();
     return false;
   }finally{cloudState.busy=false;refreshSyncStatus();perf.end('sync');}
@@ -1408,6 +1461,15 @@ function openCloudSignIn(){
 if(cloud.configured){
   if(cloud.signedIn)setTimeout(()=>void cloudSyncNow(),4000);
   setInterval(()=>{if(document.visibilityState==='visible'&&cloudState.dirty&&!document.querySelector('#reader').open)void cloudSyncNow();},120000);
+  // While a comic is open, its place also goes to your other devices every few
+  // minutes, not only when it is closed or the app is left: quietly, never while
+  // a page is turning, loading or under a finger. The open comic's own place is
+  // never taken from elsewhere meanwhile (see cloudSyncNow).
+  setInterval(()=>{
+    const reading=document.querySelector('#reader').open;
+    if(!readingSyncDue({visible:document.visibilityState==='visible',dirty:cloudState.dirty,syncing:cloudState.busy,reading,readerBusy:reading&&reader.busy?.(),lastAt:cloudState.lastAt,triedAt:cloudState.triedAt}))return;
+    cloudState.triedAt=Date.now();void cloudSyncNow({quiet:true});
+  },20000);
   let cloudHiddenAt=0;
   document.addEventListener('visibilitychange',()=>{
     if(!cloud.signedIn)return;
