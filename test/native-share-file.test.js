@@ -22,7 +22,8 @@ test('the iPad app delegate starts the send-a-file handler at launch, once', () 
   const patched = addShareFile(TEMPLATE);
   assert.match(patched, /^import MessageUI\nimport WebKit\nimport UIKit\n/);
   assert.match(patched, /-> Bool \{\n {8}CloudPanelsShareFile\.shared\.start\(\)\n/);
-  assert.match(patched, /final class CloudPanelsShareFile: NSObject, WKScriptMessageHandler, MFMailComposeViewControllerDelegate/);
+  assert.match(patched, /@MainActor\nfinal class CloudPanelsShareFile: NSObject, WKScriptMessageHandler, @preconcurrency MFMailComposeViewControllerDelegate/);
+  assert.match(patched, /constants: the share sheet may ask for them from any thread\.\nfinal class CloudPanelsSharedFile: NSObject, UIActivityItemSource/, 'the share item is not tied to the main thread');
   assert.match(patched, /userContentController\.add\(self, name: "shareFile"\)/);
   // Mail when it is set up (file, subject, text, address), the share sheet otherwise (shown as a popover on the iPad).
   assert.match(patched, /MFMailComposeViewController\.canSendMail\(\)/);
