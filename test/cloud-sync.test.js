@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCloudSync, incomingPositions, outgoingDocument, syncReadingPositions } from '../src/cloud-sync.js';
+import { createCloudSync, incomingPositions, outgoingDocument, syncReadingPositions, readingSyncDue, READING_SYNC_MS } from '../src/cloud-sync.js';
 import { LibraryStore } from '../src/store.js';
 
 const URL = 'https://example.supabase.co', KEY = 'sb_publishable_test';
@@ -319,4 +319,20 @@ test('a collection whose comics are not on this device yet fills in when they ar
   ipadLibrary.upsertComics([comic('mega:N', 'New.cbz')]);
   assert.deepEqual(await syncReadingPositions({ cloud: ipad, store: ipadLibrary }), { applied: 0, sent: false, collections: 1 });
   assert.deepEqual(ipadLibrary.state.collections[0].comicIds, ['mega:N', 'mega:A']);
+});
+
+test('while a comic is open, its place goes out every few minutes, never in the middle of a page', () => {
+  const now = 10_000_000, ready = { visible: true, dirty: true, syncing: false, reading: true, readerBusy: false, lastAt: now - READING_SYNC_MS, now };
+  assert.equal(readingSyncDue(ready), true);
+  assert.equal(READING_SYNC_MS, 180000, 'every three minutes');
+  assert.equal(readingSyncDue({ ...ready, lastAt: now - READING_SYNC_MS + 1000 }), false, 'too soon after the last sync');
+  assert.equal(readingSyncDue({ ...ready, lastAt: 0, triedAt: now - 60000 }), false, 'too soon after a failed try');
+  assert.equal(readingSyncDue({ ...ready, lastAt: 0, triedAt: now - READING_SYNC_MS }), true, 'tried again a few minutes later');
+  assert.equal(readingSyncDue({ ...ready, readerBusy: true }), false, 'not while a page turns, loads or is touched');
+  assert.equal(readingSyncDue({ ...ready, dirty: false }), false, 'nothing new to send');
+  assert.equal(readingSyncDue({ ...ready, syncing: true }), false, 'one sync at a time');
+  assert.equal(readingSyncDue({ ...ready, visible: false }), false, 'leaving the app sends it anyway');
+  assert.equal(readingSyncDue({ ...ready, reading: false }), false, 'without a comic open, the usual syncs apply');
+  assert.equal(readingSyncDue({ ...ready, lastAt: 0, triedAt: undefined }), true, 'never synced yet');
+  assert.equal(readingSyncDue(), false);
 });

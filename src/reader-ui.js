@@ -3591,6 +3591,20 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
     // Settings → Clear thumbnails also forgets the page navigator's pictures.
     clearThumbnails() { return pageThumbs.clear(); },
     get bufferedBytes() { return (rangeBuffer?.bytes || 0) + (rangeBuffer?.wholeBytes || 0) + (book?.bufferedBytes || 0); },
+    /** Turning, loading or looking at a page, or a finger on it: background work waits. */
+    busy() { return Boolean(dialog.open && (loading || turning || pager || gesture || pinch || balloonTurning || analysisPending)); },
+    /**
+     * What the reader is doing, for the diagnostics' black box (no comic names):
+     * where in the comic, which reading modes, what it is busy with.
+     */
+    snapshot() {
+      try {
+        if (!dialog.open) return { open: false };
+        return { open: true, page: currentPage, pages: book?.pageCount || 0, loading, turning, paging: Boolean(pager), touch: Boolean(gesture || pinch),
+          spread: spreadPages.length > 1, guided, overview, analysis: analysisPending, balloons: balloonRunning, steps: stepsMode(), enlarge: enlargeOn(),
+          translate: translateOn(), aloud: aloud.on, listen: listenState || '', image: [imageWidth, imageHeight], width: Math.round(pageWidth), buffered: Math.round(controller.bufferedBytes / 1048576) };
+      } catch { return { open: Boolean(dialog?.open) }; }
+    },
   };
   return controller;
 }
