@@ -90,6 +90,7 @@ async function indexFolder(page, ...names) {
   await page.waitForTimeout(600);
 }
 const nav = async (page, view) => { await page.click(`[data-view="${view}"]:visible`); await page.waitForTimeout(500); };
+// (The folder's own cards: the "Up next" rail above them hides their buttons.)
 // The top of the library (it may still show the folder opened before).
 const goHome = async page => { await nav(page, 'library'); const root = page.locator('.library-breadcrumbs button', { hasText: /^Library$/ }).first(); if (await root.count()) await root.click().catch(() => {}); await page.waitForTimeout(300); };
 const openFolder = async (page, name) => { await page.locator(`.folder-open[aria-label="${name}"]`).first().click({ timeout: 5000 }); await page.waitForTimeout(400); };
@@ -126,17 +127,17 @@ async function waitForDevice(page, wanted, ms = 45000) {
     check(wholeReads() === before, 'the open comic was kept from the reader\'s memory, not downloaded again', { before, after: wholeReads(), ranges: first.ranges });
     // Finished: it is let go; the next two stay; nothing more comes.
     await page.evaluate(() => document.querySelector('#reader-close').click()); await page.waitForFunction(() => !document.querySelector('#reader')?.open); await page.waitForTimeout(500);
-    await page.locator('.comic-card', { hasText: 'Series 001' }).first().locator('[data-read-action]').click(); await page.waitForTimeout(400);
+    await page.locator('.library-grid .comic-card', { hasText: 'Series 001' }).first().locator('[data-read-action]').click(); await page.waitForTimeout(400);
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     kept = await waitForDevice(page, ['Series 002.cbz', 'Series 003.cbz'], 75000);
     check(JSON.stringify(kept) === JSON.stringify(['Series 002.cbz', 'Series 003.cbz']), 'a finished comic it saved is deleted; the next two stay', kept);
     const fourth = mega.files.get('ser00004');
     check(!fourth.ranges.some(([from, to]) => from === 0 && to === fourth.content.length - 1), 'the fourth comic was never downloaded', fourth.ranges);
     await page.waitForTimeout(400);
-    const label = await page.locator('.comic-card', { hasText: 'Series 002' }).first().locator('[data-offline-status]').textContent();
+    const label = await page.locator('.library-grid .comic-card', { hasText: 'Series 002' }).first().locator('[data-offline-status]').textContent();
     check(/On device \(automatic\)/.test(label), 'the library marks its copies as automatic', label);
     // He keeps one: it becomes his.
-    await page.locator('.comic-card', { hasText: 'Series 002' }).first().locator('button', { hasText: 'Details' }).click();
+    await page.locator('.library-grid .comic-card', { hasText: 'Series 002' }).first().locator('button', { hasText: 'Details' }).click();
     await page.waitForSelector('[data-offline-toggle]');
     check(/Keep on this device/.test(await page.locator('[data-offline-toggle]').textContent()), 'an automatic copy offers to be kept');
     await page.click('[data-offline-toggle]'); await page.waitForTimeout(400);
