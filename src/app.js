@@ -7,11 +7,12 @@ import {CoverService} from './covers.js';
 import {createCloudSync, syncReadingPositions, readingSyncDue} from './cloud-sync.js';
 import {reportPdf, reportLines} from './report-pdf.js';
 import {OfflineLibrary} from './offline.js';
+import {lastRead, keepList, autoOfflinePlan} from './auto-offline.js';
 import {streamToCbz,verifyCbz} from './convert.js';
-import {clearArchiveListings} from './reader.js';
+import {clearArchiveListings, openComic as openComicFile} from './reader.js';
 import {aloudEvents,interruptedListening,noteAloud} from './aloud-log.js';
-import {assistantStore,buildLibraryIndex,libraryBrief,libraryTools,collectionTools,systemPrompt,askAssistant,friendlyError,speechInputAvailable,listen,speak,stopSpeaking} from './assistant.js';
-import {filterComics, sortComics, formatBytes, statusOf, publicError, catalogAnswer, folderContents, isInsideFolder, comicFolderParts, upNextComics, nextComicInFolder, coverPicks} from './app-helpers.js';
+import {assistantStore,buildLibraryIndex,libraryBrief,libraryTools,collectionTools,comicDetailsTools,systemPrompt,askAssistant,friendlyError,speechInputAvailable,listen,speak,stopSpeaking} from './assistant.js';
+import {filterComics, sortComics, formatBytes, statusOf, publicError, catalogAnswer, folderContents, isInsideFolder, comicFolderParts, upNextComics, nextComicInFolder, coverPicks, readFolderCandidates, tidyReport, tidyLines} from './app-helpers.js';
 import {collectionItems, nextInCollection, continueInCollection, nextInListedCollection, readingThrough, throughFromText, keepThrough} from './collection-order.js';
 import {sagaWheelCard, openSagaWheel} from './saga-wheel-view.js';
 
@@ -35,9 +36,9 @@ Object.assign(copy.es,{folders:'Carpetas',allStories:'Todas las historias',folde
 Object.assign(copy.en,{favorites:'Favorites',readLater:'Read later',favoriteAction:'Favorite',favoriteActive:'Favorited',laterAction:'Save for later',laterActive:'Saved for later',removeFavorite:'Remove from favorites',removeLater:'Remove from Read later',favoriteAdded:'Added to Favorites.',favoriteRemoved:'Removed from Favorites.',laterAdded:'Saved to Read later.',laterRemoved:'Removed from Read later.',favoritesText:'Your standout stories, all in one place.',readLaterText:'A shelf for stories you want to get to next.',favoritesEmpty:'Keep your favorites close',favoritesEmptyText:'Open a comic’s Details and choose Favorite to add it here.',laterEmpty:'Your next adventure is waiting',laterEmptyText:'Open a comic’s Details and choose Save for later to build your reading list.',browseLibrary:'Browse your library',smartShelves:'Your reading shelves',customCollections:'Your collections'});
 Object.assign(copy['pt-BR'],{favorites:'Favoritos',readLater:'Ler depois',favoriteAction:'Favoritar',favoriteActive:'Favoritado',laterAction:'Salvar para depois',laterActive:'Salvo para depois',removeFavorite:'Remover dos favoritos',removeLater:'Remover de Ler depois',favoriteAdded:'Adicionado aos Favoritos.',favoriteRemoved:'Removido dos Favoritos.',laterAdded:'Salvo em Ler depois.',laterRemoved:'Removido de Ler depois.',favoritesText:'Suas histórias favoritas, reunidas em um só lugar.',readLaterText:'Uma estante para as histórias que você quer ler em seguida.',favoritesEmpty:'Seus favoritos sempre por perto',favoritesEmptyText:'Abra os Detalhes de um quadrinho e toque em Favoritar para adicioná-lo aqui.',laterEmpty:'Sua próxima aventura está esperando',laterEmptyText:'Abra os Detalhes de um quadrinho e toque em Salvar para depois para montar sua lista de leitura.',browseLibrary:'Explorar sua biblioteca',smartShelves:'Suas estantes de leitura',customCollections:'Suas coleções'});
 Object.assign(copy.es,{favorites:'Favoritos',readLater:'Leer después',favoriteAction:'Favorito',favoriteActive:'Favorito guardado',laterAction:'Guardar para después',laterActive:'Guardado para después',removeFavorite:'Quitar de Favoritos',removeLater:'Quitar de Leer después',favoriteAdded:'Añadido a Favoritos.',favoriteRemoved:'Quitado de Favoritos.',laterAdded:'Guardado en Leer después.',laterRemoved:'Quitado de Leer después.',favoritesText:'Tus historias favoritas, reunidas en un solo lugar.',readLaterText:'Un estante para las historias que quieres leer después.',favoritesEmpty:'Tus favoritos, siempre cerca',favoritesEmptyText:'Abre los Detalles de un cómic y elige Favorito para añadirlo aquí.',laterEmpty:'Tu próxima aventura te espera',laterEmptyText:'Abre los Detalles de un cómic y elige Guardar para después para crear tu lista de lectura.',browseLibrary:'Explorar tu biblioteca',smartShelves:'Tus estantes de lectura',customCollections:'Tus colecciones'});
-Object.assign(copy.en,{downloadOffline:'Save for offline reading',downloadingOffline:'Saving to this device… {p}%',removeOffline:'Remove from this device',offlineSaved:'Saved on this device. It opens even without internet.',offlineRemoved:'Removed from this device.',offlineFailed:'Could not save this comic on the device. Check the connection and free space.',onDevice:'On this device',downloadFolder:'Save folder offline',folderQueued:'Saving {count} comics to this device…',folderSaved:'This folder is saved on this device.',offlineStorage:'Saved on this device',offlineStorageDetail:'{count} comics · {size}. They open without internet, even with MEGA disconnected.',clearOffline:'Remove all saved comics',offlineCleared:'Saved comics removed from this device.'});
-Object.assign(copy['pt-BR'],{downloadOffline:'Baixar para ler offline',downloadingOffline:'Salvando no aparelho… {p}%',removeOffline:'Remover do aparelho',offlineSaved:'Salvo no aparelho. Abre mesmo sem internet.',offlineRemoved:'Removido do aparelho.',offlineFailed:'Não foi possível salvar este quadrinho no aparelho. Confira a conexão e o espaço livre.',onDevice:'No aparelho',downloadFolder:'Baixar pasta para ler offline',folderQueued:'Salvando {count} quadrinhos no aparelho…',folderSaved:'Esta pasta está salva no aparelho.',offlineStorage:'Salvos no aparelho',offlineStorageDetail:'{count} quadrinhos · {size}. Abrem sem internet, mesmo com o MEGA desconectado.',clearOffline:'Remover todos os quadrinhos salvos',offlineCleared:'Quadrinhos salvos removidos do aparelho.'});
-Object.assign(copy.es,{downloadOffline:'Guardar para leer sin conexión',downloadingOffline:'Guardando en el dispositivo… {p}%',removeOffline:'Quitar del dispositivo',offlineSaved:'Guardado en el dispositivo. Se abre incluso sin internet.',offlineRemoved:'Quitado del dispositivo.',offlineFailed:'No se pudo guardar este cómic. Revisa la conexión y el espacio libre.',onDevice:'En el dispositivo',downloadFolder:'Guardar carpeta sin conexión',folderQueued:'Guardando {count} cómics en el dispositivo…',folderSaved:'Esta carpeta está guardada en el dispositivo.',offlineStorage:'Guardados en el dispositivo',offlineStorageDetail:'{count} cómics · {size}. Se abren sin internet, incluso con MEGA desconectado.',clearOffline:'Quitar todos los cómics guardados',offlineCleared:'Cómics guardados quitados del dispositivo.'});
+Object.assign(copy.en,{autoOffline:'Automatic offline',autoOfflineDetail:'Keeps on this device the comic you are reading and the next 2 (in the collection’s order, or the folder’s), downloaded on Wi-Fi, and deletes the ones you finish. Comics you saved yourself are never deleted. Turning it off deletes only the copies it made.',autoOfflineOff:'Off',autoOfflineUpTo:'Up to {size}',autoOfflineOn:'Automatic offline is on. It saves on Wi-Fi, in the background.',autoOfflineNow:'Now on this device: {count} comics · {size}',autoOfflineCleared:'Automatic copies deleted ({size} freed).',onDeviceAuto:'On device (automatic)',keepOffline:'Keep on this device',offlineKept:'Kept on this device: automatic offline will not delete it.',downloadOffline:'Save for offline reading',downloadingOffline:'Saving to this device… {p}%',removeOffline:'Remove from this device',offlineSaved:'Saved on this device. It opens even without internet.',offlineRemoved:'Removed from this device.',offlineFailed:'Could not save this comic on the device. Check the connection and free space.',onDevice:'On this device',downloadFolder:'Save folder offline',folderQueued:'Saving {count} comics to this device…',folderSaved:'This folder is saved on this device.',offlineStorage:'Saved on this device',offlineStorageDetail:'{count} comics · {size}. They open without internet, even with MEGA disconnected.',clearOffline:'Remove all saved comics',offlineCleared:'Saved comics removed from this device.'});
+Object.assign(copy['pt-BR'],{autoOffline:'Leitura offline automática',autoOfflineDetail:'Guarda neste aparelho a revista que você está lendo e as 2 próximas (na ordem da coleção ou da pasta), baixadas pelo Wi-Fi, e apaga as que você terminar. As que você salvou à mão nunca são apagadas. Desligar apaga só as cópias que ela fez.',autoOfflineOff:'Desligada',autoOfflineUpTo:'Até {size}',autoOfflineOn:'Leitura offline automática ligada. Ela salva pelo Wi-Fi, sem atrapalhar a leitura.',autoOfflineNow:'Agora no aparelho: {count} revistas · {size}',autoOfflineCleared:'Cópias automáticas apagadas ({size} liberados).',onDeviceAuto:'No aparelho (automático)',keepOffline:'Manter no aparelho',offlineKept:'Mantida no aparelho: a leitura offline automática não vai apagá-la.',downloadOffline:'Baixar para ler offline',downloadingOffline:'Salvando no aparelho… {p}%',removeOffline:'Remover do aparelho',offlineSaved:'Salvo no aparelho. Abre mesmo sem internet.',offlineRemoved:'Removido do aparelho.',offlineFailed:'Não foi possível salvar este quadrinho no aparelho. Confira a conexão e o espaço livre.',onDevice:'No aparelho',downloadFolder:'Baixar pasta para ler offline',folderQueued:'Salvando {count} quadrinhos no aparelho…',folderSaved:'Esta pasta está salva no aparelho.',offlineStorage:'Salvos no aparelho',offlineStorageDetail:'{count} quadrinhos · {size}. Abrem sem internet, mesmo com o MEGA desconectado.',clearOffline:'Remover todos os quadrinhos salvos',offlineCleared:'Quadrinhos salvos removidos do aparelho.'});
+Object.assign(copy.es,{autoOffline:'Lectura sin conexión automática',autoOfflineDetail:'Guarda en este dispositivo el cómic que estás leyendo y los 2 siguientes (en el orden de la colección o de la carpeta), descargados por Wi-Fi, y borra los que terminas. Los que guardaste tú nunca se borran. Al apagarla se borran solo las copias que hizo.',autoOfflineOff:'Apagada',autoOfflineUpTo:'Hasta {size}',autoOfflineOn:'Lectura sin conexión automática encendida. Guarda por Wi-Fi, sin molestar la lectura.',autoOfflineNow:'Ahora en el dispositivo: {count} cómics · {size}',autoOfflineCleared:'Copias automáticas borradas ({size} liberados).',onDeviceAuto:'En el dispositivo (automático)',keepOffline:'Mantener en el dispositivo',offlineKept:'Se queda en el dispositivo: la lectura automática no lo borrará.',downloadOffline:'Guardar para leer sin conexión',downloadingOffline:'Guardando en el dispositivo… {p}%',removeOffline:'Quitar del dispositivo',offlineSaved:'Guardado en el dispositivo. Se abre incluso sin internet.',offlineRemoved:'Quitado del dispositivo.',offlineFailed:'No se pudo guardar este cómic. Revisa la conexión y el espacio libre.',onDevice:'En el dispositivo',downloadFolder:'Guardar carpeta sin conexión',folderQueued:'Guardando {count} cómics en el dispositivo…',folderSaved:'Esta carpeta está guardada en el dispositivo.',offlineStorage:'Guardados en el dispositivo',offlineStorageDetail:'{count} cómics · {size}. Se abren sin internet, incluso con MEGA desconectado.',clearOffline:'Quitar todos los cómics guardados',offlineCleared:'Cómics guardados quitados del dispositivo.'});
 Object.assign(copy.en,{syncTitle:'Sync between devices',syncDetail:'Your library, reading progress and preferences are saved in your MEGA, in a CloudPanels folder. Sign in to the same MEGA on another device to continue where you stopped.',syncNow:'Sync now',syncNever:'Not synced yet.',syncAt:'Last synced at {time}.',syncBusy:'Syncing…',syncFailed:'Could not sync with MEGA. It will try again later.',syncNeedsAccount:'Sign in with your MEGA account (not a link) to sync between devices.',syncDone:'Synced with MEGA.'});
 Object.assign(copy['pt-BR'],{syncTitle:'Sincronizar entre aparelhos',syncDetail:'Sua biblioteca, onde você parou e suas preferências ficam salvos no seu MEGA, numa pasta CloudPanels. Entre no mesmo MEGA em outro aparelho para continuar de onde parou.',syncNow:'Sincronizar agora',syncNever:'Ainda não sincronizado.',syncAt:'Última sincronização às {time}.',syncBusy:'Sincronizando…',syncFailed:'Não foi possível sincronizar com o MEGA. Vou tentar de novo mais tarde.',syncNeedsAccount:'Entre com a sua conta do MEGA (não com link) para sincronizar entre aparelhos.',syncDone:'Sincronizado com o MEGA.'});
 Object.assign(copy.es,{syncTitle:'Sincronizar entre dispositivos',syncDetail:'Tu biblioteca, tu progreso y tus preferencias se guardan en tu MEGA, en una carpeta CloudPanels. Entra al mismo MEGA en otro dispositivo para seguir donde lo dejaste.',syncNow:'Sincronizar ahora',syncNever:'Aún no sincronizado.',syncAt:'Última sincronización a las {time}.',syncBusy:'Sincronizando…',syncFailed:'No se pudo sincronizar con MEGA. Se intentará más tarde.',syncNeedsAccount:'Entra con tu cuenta de MEGA (no con un enlace) para sincronizar.',syncDone:'Sincronizado con MEGA.'});
@@ -64,9 +65,9 @@ Object.assign(copy.en,{megaConnecting:'Connecting to MEGA… the story opens in 
 Object.assign(copy['pt-BR'],{megaConnecting:'Conectando ao MEGA… a história abre em instantes.',resumeListening:'O celular fechou o CloudPanels enquanto ele lia em voz alta. Esta é a mesma página: toque em Ouvir para continuar.'});
 Object.assign(copy.es,{megaConnecting:'Conectando con MEGA… la historia se abre enseguida.',resumeListening:'El teléfono cerró CloudPanels mientras leía en voz alta. Esta es la misma página: toca Escuchar para seguir.'});
 // Reading-order collections (made with the comics assistant).
-Object.assign(copy.en,{orderCount:'{count} stories in reading order',orderMissing:'{count} not in your library',notInLibrary:'Not in your library',orderStart:'Start · #{n} {title}',orderContinue:'Continue · #{n} {title}',orderDone:'Everything here is read ✓',orderHint:'Opened from here, each comic goes on to the next one in this collection.',orderEyebrow:'Reading order'});
-Object.assign(copy['pt-BR'],{orderCount:'{count} histórias na ordem de leitura',orderMissing:'{count} fora da sua biblioteca',notInLibrary:'Não está na sua biblioteca',orderStart:'Começar · #{n} {title}',orderContinue:'Continuar · #{n} {title}',orderDone:'Tudo daqui já foi lido ✓',orderHint:'Abrindo daqui, cada quadrinho segue para o próximo desta coleção.',orderEyebrow:'Ordem de leitura'});
-Object.assign(copy.es,{orderCount:'{count} historias en orden de lectura',orderMissing:'{count} fuera de tu biblioteca',notInLibrary:'No está en tu biblioteca',orderStart:'Empezar · #{n} {title}',orderContinue:'Seguir · #{n} {title}',orderDone:'Todo lo de aquí ya está leído ✓',orderHint:'Abriendo desde aquí, cada cómic sigue con el siguiente de esta colección.',orderEyebrow:'Orden de lectura'});
+Object.assign(copy.en,{orderCount:'{count} stories in reading order',orderMissing:'{count} not in your library',notInLibrary:'Not in your library',orderStart:'Start · #{n} {title}',orderContinue:'Continue · #{n} {title}',orderDone:'Everything here is read ✓',orderHint:'Opened from here, each comic goes on to the next one in this collection.',tidyTitle:'Organize MEGA',tidyDetail:'See the comics you already read that are still outside your read folder. Nothing is changed in MEGA.',tidyOpen:'See the list',tidySubtitle:'Only a list: you move the comics in MEGA yourself, whenever you like.',tidyReadFolder:'Read folder',tidyAuto:'Automatic (Read, Lidos…)',tidyNoReadFolder:'No folder named for read comics (like “Read” or “Lidos”) was found, so everything you finished is listed. You can choose one above once it exists.',tidySummary:'{count} read comics in {folders} folders',tidyWholeCount:'{count} folders read whole',tidyEmpty:'All tidy: every comic you finished is already in the read folder.',tidyReadOf:'{read} of {total} read',tidyWhole:'all read — you can move the whole folder',tidyWholeShort:'all read',tidyRoot:'MEGA main folder',tidyAfter:'After moving them in MEGA, tap “{refresh}” (in Settings) and this list updates. Your reading places go with the comics.',tidySend:'Send as PDF',tidyCopy:'Copy list',tidyCopied:'List copied.',tidySaved:'List saved as a PDF.',tidyMailBody:'The comics already read that are still outside the read folder in MEGA.',tidyFile:'organize-MEGA',orderChecked:'Checked in:',orderToCheck:'{count} to check',toCheck:'to check',toCheckTitle:'Item to check',toCheckText:'The sources the AI read did not confirm this item in this place of the order (or they disagreed). If you checked it and it is right, mark it as checked.',confirmChecked:'Mark as checked',checkedToast:'Marked as checked.',orderEyebrow:'Reading order'});
+Object.assign(copy['pt-BR'],{orderCount:'{count} histórias na ordem de leitura',orderMissing:'{count} fora da sua biblioteca',notInLibrary:'Não está na sua biblioteca',orderStart:'Começar · #{n} {title}',orderContinue:'Continuar · #{n} {title}',orderDone:'Tudo daqui já foi lido ✓',orderHint:'Abrindo daqui, cada quadrinho segue para o próximo desta coleção.',tidyTitle:'Organizar o MEGA',tidyDetail:'Veja as revistas que você já leu e que ainda estão fora da sua pasta de lidos. Nada é mudado no MEGA.',tidyOpen:'Ver a lista',tidySubtitle:'É só uma lista: você move as revistas no MEGA quando quiser.',tidyReadFolder:'Pasta de lidos',tidyAuto:'Automática (Lidos, Lidas, Read…)',tidyNoReadFolder:'Não achei pasta com nome de lidos (como “Lidos” ou “Lidas”), então aparece tudo o que você terminou. Quando ela existir, dá para escolher acima.',tidySummary:'{count} revistas lidas em {folders} pastas',tidyWholeCount:'{count} pastas lidas inteiras',tidyEmpty:'Tudo em ordem: todas as revistas que você terminou já estão na pasta de lidos.',tidyReadOf:'{read} de {total} lidas',tidyWhole:'toda lida — dá para mover a pasta inteira',tidyWholeShort:'toda lida',tidyRoot:'Pasta principal do MEGA',tidyAfter:'Depois de mover no MEGA, toque em “{refresh}” (nos Ajustes) e a lista se atualiza. O ponto de leitura vai junto com as revistas.',tidySend:'Enviar em PDF',tidyCopy:'Copiar lista',tidyCopied:'Lista copiada.',tidySaved:'Lista salva em PDF.',tidyMailBody:'As revistas já lidas que ainda estão fora da pasta de lidos no MEGA.',tidyFile:'organizar-MEGA',orderChecked:'Conferida em:',orderToCheck:'{count} a conferir',toCheck:'a conferir',toCheckTitle:'Item a conferir',toCheckText:'As fontes que a IA consultou não confirmaram este item neste lugar da ordem (ou discordaram entre si). Se você conferiu e está certo, marque como conferido.',confirmChecked:'Marcar como conferido',checkedToast:'Marcado como conferido.',orderEyebrow:'Ordem de leitura'});
+Object.assign(copy.es,{orderCount:'{count} historias en orden de lectura',orderMissing:'{count} fuera de tu biblioteca',notInLibrary:'No está en tu biblioteca',orderStart:'Empezar · #{n} {title}',orderContinue:'Seguir · #{n} {title}',orderDone:'Todo lo de aquí ya está leído ✓',orderHint:'Abriendo desde aquí, cada cómic sigue con el siguiente de esta colección.',tidyTitle:'Organizar MEGA',tidyDetail:'Mira los cómics que ya leíste y que siguen fuera de tu carpeta de leídos. No se cambia nada en MEGA.',tidyOpen:'Ver la lista',tidySubtitle:'Es solo una lista: mueves los cómics en MEGA cuando quieras.',tidyReadFolder:'Carpeta de leídos',tidyAuto:'Automática (Leídos, Read…)',tidyNoReadFolder:'No encontré una carpeta con nombre de leídos (como “Leídos” o “Read”), así que aparece todo lo que terminaste. Cuando exista, puedes elegirla arriba.',tidySummary:'{count} cómics leídos en {folders} carpetas',tidyWholeCount:'{count} carpetas leídas enteras',tidyEmpty:'Todo en orden: todos los cómics que terminaste ya están en la carpeta de leídos.',tidyReadOf:'{read} de {total} leídos',tidyWhole:'toda leída — puedes mover la carpeta entera',tidyWholeShort:'toda leída',tidyRoot:'Carpeta principal de MEGA',tidyAfter:'Después de moverlos en MEGA, toca “{refresh}” (en Ajustes) y la lista se actualiza. El punto de lectura va con los cómics.',tidySend:'Enviar en PDF',tidyCopy:'Copiar lista',tidyCopied:'Lista copiada.',tidySaved:'Lista guardada en PDF.',tidyMailBody:'Los cómics ya leídos que siguen fuera de la carpeta de leídos en MEGA.',tidyFile:'organizar-MEGA',orderChecked:'Verificada en:',orderToCheck:'{count} por verificar',toCheck:'por verificar',toCheckTitle:'Elemento por verificar',toCheckText:'Las fuentes que consultó la IA no confirmaron este elemento en este lugar del orden (o no coincidieron). Si lo verificaste y es correcto, márcalo como verificado.',confirmChecked:'Marcar como verificado',checkedToast:'Marcado como verificado.',orderEyebrow:'Orden de lectura'});
 // ---- Diagnostics: a small local log of errors the user can copy and send ----
 const DIAG_KEY='cloudpanels-diagnostics-v1';
 function scrub(text,limit=600){return String(text||'').replace(/sk-ant-[A-Za-z0-9_\-]+/g,'[key]').replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,'[email]').replace(/https?:\/\/[^\s"')]+/g,u=>u.split('?')[0].replace(/\/[^/]{24,}/g,'/[id]')).slice(0,limit);}
@@ -169,17 +170,22 @@ function sendReport(){
     const version=report.version||'',time=now.toLocaleString(store.state.settings.language==='en'?'en-US':store.state.settings.language,{dateStyle:'short',timeStyle:'short'});
     const subject=`CloudPanels — ${t('diagTitle')} — ${device} — ${time}`,body=t('diagMailBody',{device,version,time});
     const bytes=reportPdf({title:subject,lines:reportLines(report,{made:now,device}),attachment:text,created:now});
-    const stamp=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}-${String(now.getHours()).padStart(2,'0')}${String(now.getMinutes()).padStart(2,'0')}`;
-    const name=`CloudPanels-diagnostics-${device}-${stamp}.pdf`;
-    const native=(()=>{try{return globalThis.webkit?.messageHandlers?.shareFile||null;}catch{return null;}})();
-    if(native){native.postMessage({name,mime:'application/pdf',data:bytesBase64(bytes),subject,text:body,to:cloud?.signedIn&&cloud.email?[cloud.email]:[],mail:true});return;}
-    const file=new File([bytes],name,{type:'application/pdf'});
-    let shareable=false;try{shareable=Boolean(navigator.canShare?.({files:[file]}));}catch{}
-    if(shareable){navigator.share({files:[file],title:subject,text:body}).catch(error=>{if(error?.name!=='AbortError')saveReport(file);});return;}
-    saveReport(file);
+    const stamp=fileStamp(now);
+    sharePdf({bytes,name:`CloudPanels-diagnostics-${device}-${stamp}.pdf`,subject,text:body,saved:t('diagSaved')});
   }catch(error){diag('report-pdf',error);toast(t('diagSendFailed'));}
 }
-function saveReport(file){const url=URL.createObjectURL(file),link=element('a',{href:url,download:file.name});document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);toast(t('diagSaved'));}
+const fileStamp=(now=new Date())=>`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}-${String(now.getHours()).padStart(2,'0')}${String(now.getMinutes()).padStart(2,'0')}`;
+// A PDF handed over: by e-mail on the iPad (to the sync account), the share
+// sheet on the phone, or saved as a download where neither is there.
+function sharePdf({bytes,name,subject,text:body,saved}){
+  const native=(()=>{try{return globalThis.webkit?.messageHandlers?.shareFile||null;}catch{return null;}})();
+  if(native){native.postMessage({name,mime:'application/pdf',data:bytesBase64(bytes),subject,text:body,to:cloud?.signedIn&&cloud.email?[cloud.email]:[],mail:true});return;}
+  const file=new File([bytes],name,{type:'application/pdf'});
+  let shareable=false;try{shareable=Boolean(navigator.canShare?.({files:[file]}));}catch{}
+  if(shareable){navigator.share({files:[file],title:subject,text:body}).catch(error=>{if(error?.name!=='AbortError')saveReport(file,saved);});return;}
+  saveReport(file,saved);
+}
+function saveReport(file,saved=t('diagSaved')){const url=URL.createObjectURL(file),link=element('a',{href:url,download:file.name});document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);toast(saved);}
 let appReady=false,persistenceErrorPending=false;
 const accounts = getNativeAccounts();
 let accountProfile = await openAccountGate({client:accounts});perf.mark('gate');
@@ -263,10 +269,7 @@ const reader = createReaderController({
     // the next one of that collection, in its order (none after its last).
     // Otherwise the next in its folder, as always. The next one is read the same
     // way; the finished one is let go (opened again, where it is opened from decides).
-    const through=throughCollection(current),canOpen=c=>readable.has(c.format);
-    const comic=!through?nextComicInFolder(store.state.comics,current)
-      :through.ordered?nextInCollection(through,current.id,new Map(store.state.comics.map(c=>[c.id,c])),canOpen)
-      :nextInListedCollection(through,current.id,store.state.comics,list=>sortComics(list,store.state.progress,listedSort()),canOpen);
+    const through=throughCollection(current),comic=nextComicIn(current,through);
     keepReadingThrough(current?.id);
     if(!comic)return null;
     keepReadingThrough(comic.id,through?through.id:'');
@@ -278,6 +281,7 @@ const reader = createReaderController({
   onChange:()=>{mainDirty=true;queueMainRefresh();scheduleSync();cloudState.dirty=true;scheduleCloudSync();},
   onActivity:({busy,open})=>{
     covers.setForegroundBusy(Boolean(busy||open));
+    scheduleAutoOffline(open?20000:5000);
     // The library is fully covered by an open comic: it is not drawn meanwhile.
     document.documentElement.classList.toggle('cp-reading',Boolean(open));
     if(open){mainDirty=true;pauseCoverRequests();}
@@ -713,17 +717,110 @@ async function startConversion(list){
 function offlineLabel(id){
   const job=offline.downloading(id);
   if(job)return t('downloadingOffline',{p:Math.floor(job.loaded/Math.max(1,job.total)*100)});
-  return offline.has(id)?'✓ '+t('onDevice'):'';
+  return offline.has(id)?'✓ '+t(autoSaved.has(id)?'onDeviceAuto':'onDevice'):'';
 }
 offline.onChange(id=>{
   for(const node of document.querySelectorAll('[data-offline-status]'))if(node.dataset.offlineStatus===id){const label=offlineLabel(id);node.textContent=label;node.hidden=!label;}
 });
 const offlineQueue=[];let offlineRunning=false;
+// ---- Automatic offline (off unless chosen in Settings) -----------------------
+// The comic being read and the next two (in its collection's order, or its
+// folder's) are kept on this device, downloaded in the background on Wi-Fi;
+// the finished ones it saved are let go; all within the room he chose. Only
+// the copies it made are ever removed (their ids are kept here): the ones he
+// saved himself are never touched. MEGA comics only (the others are files
+// already on the device).
+const AUTO_OFFLINE_KEY='cloudpanels-auto-offline-v1';
+const autoSaved=(()=>{try{const list=JSON.parse(localStorage.getItem(AUTO_OFFLINE_KEY)||'[]');return new Set(Array.isArray(list)?list.filter(id=>typeof id==='string'):[]);}catch{return new Set();}})();
+function keepAutoSaved(){try{localStorage.setItem(AUTO_OFFLINE_KEY,JSON.stringify([...autoSaved]));}catch{}}
+const MiB_=1024*1024,AUTO_WHILE_READING=160*MiB_,AUTO_FROM_READER=200*MiB_;
+let autoRunning=false,autoTimer=null;
+const autoOfflineLimit=()=>{const mb=Number(store.state.settings.autoOffline)||0;return mb>0?mb*MiB_:0;};
+function scheduleAutoOffline(delay=4000){if(autoTimer||!autoOfflineLimit())return;autoTimer=setTimeout(()=>{autoTimer=null;void runAutoOffline();},delay);}
+// Downloads only on Wi-Fi (where the device says which), with MEGA connected, never in data-saving mode.
+function autoCanDownload(){
+  if(navigator.onLine===false||!mega.connected)return false;
+  const connection=navigator.connection;
+  return !(connection?.saveData||connection?.type==='cellular');
+}
+function autoKeepList(){
+  const byId=new Map(store.state.comics.map(c=>[c.id,c])),readerOpen=document.querySelector('#reader')?.open;
+  const open=readerOpen&&readingComicId?byId.get(readingComicId):null;
+  const current=open||lastRead(store.state.comics,store.state.progress);
+  if(!current)return [];
+  const collectionId=open?readingCollectionId:readingThrough(current.id,{shown:'',kept:readThrough,collections:store.state.collections,progress:store.state.progress});
+  const through=collectionId?store.state.collections.find(c=>c.id===collectionId&&c.comicIds.includes(current.id))||null:null;
+  return keepList(current,comic=>nextComicIn(comic,through),store.state.progress,{open:Boolean(open)}).filter(comic=>comic.source==='mega'&&readable.has(comic.format));
+}
+async function runAutoOffline(){
+  const limit=autoOfflineLimit();
+  if(autoRunning||!limit||!offline.available)return;
+  autoRunning=true;let again=false;
+  try{
+    // Copies removed by hand (or never finished) are forgotten.
+    let changedList=false;
+    for(const id of [...autoSaved])if(!offline.has(id)&&!offline.downloading(id)){autoSaved.delete(id);changedList=true;}
+    if(changedList)keepAutoSaved();
+    const ids=new Set(store.state.comics.map(c=>c.id));
+    const plan=autoOfflinePlan({keep:autoKeepList(),saved:offline.ids,auto:autoSaved,progress:store.state.progress,exists:id=>ids.has(id),limit});
+    for(const id of plan.remove){try{await offline.remove(id);}catch{}autoSaved.delete(id);}
+    if(plan.remove.length){keepAutoSaved();mainDirty=true;queueMainRefresh();}
+    for(const comic of plan.download){
+      if(autoOfflineLimit()!==limit||!autoCanDownload())break;
+      if(offline.has(comic.id)||offline.downloading(comic.id))continue;
+      const readerOpen=document.querySelector('#reader')?.open;
+      // The open comic, already whole in memory: kept from there, not downloaded again.
+      const whole=readerOpen?reader.wholeFile?.():null;
+      if(whole&&whole.id===comic.id){
+        if(whole.size>AUTO_FROM_READER)continue;
+        autoSaved.add(comic.id);keepAutoSaved();
+        try{await offline.put(comic.id,whole.blob(),comic.name);}catch(error){autoSaved.delete(comic.id);keepAutoSaved();diag('auto-offline',error,{size:comic.size,from:'reader'});break;}
+        continue;
+      }
+      if(readerOpen){
+        // While reading: the open comic comes from the reader (or after it is
+        // closed); the next ones only once it is all here (a CBZ the reader
+        // brings whole), never while a page is loading, and not the biggest.
+        if(comic.id===readingComicId||comic.size>AUTO_WHILE_READING)continue;
+        const open=store.state.comics.find(c=>c.id===readingComicId);
+        const comesWhole=open&&['cbz','zip'].includes(String(open.format).toLowerCase())&&open.size<=300*MiB_;
+        if(reader.busy?.()||(comesWhole&&!offline.has(readingComicId)&&!reader.wholeFile?.())){again=true;break;}
+      }
+      let source;try{source=await resolveSource(comic);}catch{continue;}
+      autoSaved.add(comic.id);keepAutoSaved();
+      try{await offline.download(comic.id,source,comic.name);}
+      catch(error){autoSaved.delete(comic.id);keepAutoSaved();if(error?.name!=='AbortError')diag('auto-offline',error,{size:comic.size});break;}
+    }
+  }catch(error){diag('auto-offline',error);}
+  finally{autoRunning=false;if(again)scheduleAutoOffline(10000);}
+}
+// Turned off: the copies it made are removed (his own stay).
+async function clearAutoOffline(){
+  let freed=0;
+  for(const id of [...autoSaved]){offline.downloading(id)?.controller.abort();freed+=offline.ids.get(id)?.size||0;try{await offline.remove(id);}catch{}autoSaved.delete(id);}
+  keepAutoSaved();
+  if(freed)toast(t('autoOfflineCleared',{size:formatBytes(freed)}));
+  mainDirty=true;queueMainRefresh();
+}
+function setAutoOffline(value){
+  const was=autoOfflineLimit()>0;
+  store.setSettings({autoOffline:value});
+  if(autoOfflineLimit()){toast(t('autoOfflineOn'));scheduleAutoOffline(600);}
+  else if(was)void clearAutoOffline();
+  changed();
+}
+function autoOfflineStatus(){
+  if(!autoOfflineLimit())return '';
+  let count=0,bytes=0;for(const id of autoSaved){const row=offline.ids.get(id);if(row){count++;bytes+=row.size;}}
+  return t('autoOfflineNow',{count,size:formatBytes(bytes)});
+}
+setInterval(()=>scheduleAutoOffline(0),60000);
+addEventListener('online',()=>scheduleAutoOffline(3000));
 async function runOfflineQueue(){
   if(offlineRunning)return;offlineRunning=true;
   try{
     while(offlineQueue.length){
-      const comic=offlineQueue.shift();if(offline.has(comic.id))continue;
+      const comic=offlineQueue.shift();if(autoSaved.delete(comic.id))keepAutoSaved();if(offline.has(comic.id))continue;
       try{
         if(comic.source==='mega'&&!mega.connected)throw new Error(t('reconnect'));
         const source=comic.source==='local'&&localFiles.has(comic.id)?await fileSource(localFiles.get(comic.id)):await resolveSource(comic);
@@ -734,11 +831,16 @@ async function runOfflineQueue(){
   }finally{offlineRunning=false;if(!document.querySelector('#reader').open){mainDirty=true;queueMainRefresh();}}
 }
 function toggleOffline(comic){
+  // A copy automatic offline made: kept for good (it will not remove it), not deleted.
+  if(offline.has(comic.id)&&autoSaved.has(comic.id)){autoSaved.delete(comic.id);keepAutoSaved();toast(t('offlineKept'));mainDirty=true;queueMainRefresh();offline.notify(comic.id);return;}
+  autoSaved.delete(comic.id);keepAutoSaved();
   if(offline.has(comic.id)){offline.remove(comic.id).then(()=>{toast(t('offlineRemoved'));mainDirty=true;queueMainRefresh();}).catch(()=>toast(t('storageError')));return;}
   if(comic.source==='mega'&&!mega.connected){void megaReady().then(ready=>{if(!ready){toast(t('reconnect'));openConnection();return;}offlineQueue.push(comic);void runOfflineQueue();});return;}
   offlineQueue.push(comic);void runOfflineQueue();
 }
 function saveFolderOffline(comics){
+  // Saved by hand: copies automatic offline made in this folder become his.
+  let kept=0;for(const comic of comics)if(autoSaved.delete(comic.id))kept++;if(kept)keepAutoSaved();
   const pending=comics.filter(c=>c.source!=='demo'&&!offline.has(c.id)&&!offline.downloading(c.id)&&!offlineQueue.includes(c));
   if(!pending.length){toast(t('folderSaved'));return;}
   if(pending.some(c=>c.source==='mega')&&!mega.connected){toast(t('reconnect'));openConnection();return;}
@@ -765,7 +867,7 @@ function appendComicList(comics) {
   if(comics.length>shown.length)main.append(element('div',{style:'display:flex;justify-content:center;margin-top:30px'},action(t('loadMore')+' · '+shown.length+' / '+comics.length,()=>{visibleCount+=60;render();})));
 }
 function comicGrid(comics) { return element('div',{class:'library-grid'},comics.map(comic=>comicCard(comic))); }
-function comicCard(comic,{position}={}) {
+function comicCard(comic,{position,toCheck}={}) {
   const metadata=comic.metadata,progress=store.state.progress[comic.id],status=statusOf(comic,store.state.progress);
   const palettes=['linear-gradient(145deg,#31434e,#172537)','linear-gradient(145deg,#3e4933,#202f2b)','linear-gradient(145deg,#493b4a,#252438)','linear-gradient(145deg,#514635,#272937)'];
   let hash=0;for(const char of comic.id)hash=(hash*31+char.charCodeAt(0))>>>0;
@@ -781,6 +883,7 @@ function comicCard(comic,{position}={}) {
   const title=element('h3',{class:'comic-title',text:metadata.title||comic.name});
   const caption=[metadata.publisher,metadata.issue?'#'+metadata.issue:''].filter(Boolean).join(' · ')||formatBytes(comic.size);
   const info=element('div',{class:'comic-info'},title,element('p',{class:'comic-meta',text:caption}));
+  if(toCheck&&!selectionMode)info.append(doubtPill(toCheck));
   const flags=element('div',{class:'comic-flags'});
   if((store.state.favorites||[]).includes(comic.id))flags.append(element('span',{class:'comic-flag',title:t('favorites'),'aria-label':t('favorites')},shelfIcon('favorites')));
   if((store.state.readLater||[]).includes(comic.id))flags.append(element('span',{class:'comic-flag',title:t('readLater'),'aria-label':t('readLater')},shelfIcon('readLater')));
@@ -829,6 +932,23 @@ async function demoSource(format) {
   if(!demoFiles.has(format)){const response=await fetch('samples/reader-demo.'+format,{credentials:'same-origin',cache:'no-store'});if(!response.ok)throw new Error(t('demoError'));const blob=await response.blob();if(blob.size>24*1024*1024)throw new Error(t('demoError'));demoFiles.set(format,new File([blob],'reader-demo.'+format,{type:format==='pdf'?'application/pdf':'application/zip'}));}
   return fileSource(demoFiles.get(format));
 }
+// The details file inside a CBZ (ComicInfo.xml: series, volume, number,
+// year), read for the assistant without opening the reader. What it finds
+// fills the library's missing details, as opening the comic does; what he
+// typed himself is never replaced. null: a format without one to read.
+async function comicDetails(id){
+  const comic=store.state.comics.find(c=>c.id===id);if(!comic)throw new Error(t('notInLibrary'));
+  if(!['cbz','zip'].includes(String(comic.format||'').toLowerCase())&&!/\.(cbz|zip)$/i.test(comic.name||''))return null;
+  if(comic.source==='mega'&&!offline.has(comic.id)&&!mega.connected&&!await megaReady())throw new Error(t('reconnect'));
+  const opened=await openComicFile(await resolveSource(comic));
+  try{
+    const found={...(opened.metadata||{})},metadata=comic.metadata||{},additions={};
+    for(const name of ['series','publisher','volume','issue','year'])if(!metadata[name]&&found[name])additions[name]=found[name];
+    if(!metadata.characters?.length&&found.characters)additions.characters=String(found.characters).split(/[,;]/).map(v=>v.trim()).filter(Boolean);
+    if(Object.keys(additions).length)store.updateComic(id,additions);
+    return found;
+  }finally{try{opened.close();}catch{}}
+}
 async function resolveSource(comic){
   if(offline.has(comic.id)){const saved=await offline.source(comic.id,comic.name);if(saved)return saved;}
   if(comic.source==='mega'){if(!mega.connected)throw new Error(t('reconnect'));return mega.getSource(comic);}
@@ -845,6 +965,13 @@ const readThrough=(()=>{try{return throughFromText(localStorage.getItem(THROUGH_
 function keepReadingThrough(comicId,collectionId){keepThrough(readThrough,comicId,collectionId);try{localStorage.setItem(THROUGH_KEY,JSON.stringify(Object.fromEntries(readThrough)));}catch{}}
 // The collection the open comic is read through, while it still has that comic.
 function throughCollection(current){return readingCollectionId&&store.state.collections.find(c=>c.id===readingCollectionId&&c.comicIds.includes(current?.id))||null;}
+// The comic after this one: in the collection it is read through, else in its folder.
+function nextComicIn(current,through){
+  const canOpen=c=>readable.has(c.format);
+  return !through?nextComicInFolder(store.state.comics,current)
+    :through.ordered?nextInCollection(through,current.id,new Map(store.state.comics.map(c=>[c.id,c])),canOpen)
+    :nextInListedCollection(through,current.id,store.state.comics,list=>sortComics(list,store.state.progress,listedSort()),canOpen);
+}
 // A collection made by hand goes on in the order its screen lists it (by title
 // when listed by date: that order changes as comics are read).
 const listedSort=()=>['title','issue'].includes(filters.sort)?filters.sort:'title';
@@ -922,7 +1049,7 @@ function openDetails(id) {
   }
   updateShelfActions();
   const saveButton=comic.source==='demo'?null:action('',()=>toggleOffline(comic),'button secondary',{'data-offline-toggle':id});
-  const refreshSave=()=>{if(!saveButton)return;const job=offline.downloading(id);saveButton.disabled=Boolean(job);saveButton.textContent=job?t('downloadingOffline',{p:Math.floor(job.loaded/Math.max(1,job.total)*100)}):offline.has(id)?'✓ '+t('removeOffline'):'⤓ '+t('downloadOffline');saveButton.classList.toggle('is-active',offline.has(id));};
+  const refreshSave=()=>{if(!saveButton)return;const job=offline.downloading(id);saveButton.disabled=Boolean(job);saveButton.textContent=job?t('downloadingOffline',{p:Math.floor(job.loaded/Math.max(1,job.total)*100)}):offline.has(id)?(autoSaved.has(id)?'⤓ '+t('keepOffline'):'✓ '+t('removeOffline')):'⤓ '+t('downloadOffline');saveButton.classList.toggle('is-active',offline.has(id));};
   refreshSave();const stopWatching=offline.onChange(changedId=>{if(changedId!==id)return;if(!saveButton.isConnected){stopWatching();return;}refreshSave();});
   body.append(element('div',{class:'shelf-actions'},favorite,later,saveButton,convertible(comic)?action('⇄ '+t('convertOne'),()=>{closeModal();askConvert([comic]);},'button secondary'):null));
   const form=element('form'),grid=element('div',{class:'form-grid'}),fields={};
@@ -969,9 +1096,10 @@ function renderCollections() {
 // library in their places, and a button to go on where the reading stopped.
 function renderOrderedCollection(collection){
   const comicsById=new Map(store.state.comics.map(c=>[c.id,c])),items=collectionItems(collection,comicsById);
-  const comicCount=items.filter(item=>item.type==='comic').length,missingCount=items.length-comicCount;
+  const comicCount=items.filter(item=>item.type==='comic').length,missingCount=items.length-comicCount,unsureCount=items.filter(item=>item.doubtful).length;
   main.append(action('← '+t('backCollections'),()=>{selectedCollection=null;visibleCount=60;render();},'back-button'),
-    heading(collection.name,[t('orderCount',{count:comicCount}),missingCount?t('orderMissing',{count:missingCount}):''].filter(Boolean).join(' · '),action(t('editCollection'),()=>editCollection(collection.id))));
+    heading(collection.name,[t('orderCount',{count:comicCount}),missingCount?t('orderMissing',{count:missingCount}):'',unsureCount?t('orderToCheck',{count:unsureCount}):''].filter(Boolean).join(' · '),action(t('editCollection'),()=>editCollection(collection.id))));
+  const checked=sourcesLine(collection.sources);if(checked)main.append(checked);
   if(!comicCount){main.append(empty(collection.name,t('noCollectionComics'),[action(t('chooseComics'),()=>editCollection(collection.id),'button primary')]));return;}
   const next=continueInCollection(collection,comicsById,store.state.progress);
   main.append(element('section',{class:'order-continue'},
@@ -982,13 +1110,31 @@ function renderOrderedCollection(collection){
   const matching=query?new Set(filterComics(items.filter(item=>item.type==='comic').map(item=>item.comic),store.state.progress,{query}).map(c=>c.id)):null;
   const shown=matching?items.filter(item=>item.type==='comic'&&matching.has(item.comic.id)):items,visible=shown.slice(0,visibleCount);
   if(!shown.length){main.append(empty(t('noMatches'),t('changeFilters'),[action(t('clearFilters'),resetFilters)]));return;}
-  main.append(element('div',{class:'library-grid order-grid'},visible.map(item=>item.type==='comic'?comicCard(item.comic,{position:item.position}):missingCard(item))));
+  const toCheck=item=>item.doubtful?()=>confirmChecked(collection.id,item.type==='comic'?{comicId:item.comic.id}:{missingTitle:item.title}):null;
+  main.append(element('div',{class:'library-grid order-grid'},visible.map(item=>item.type==='comic'?comicCard(item.comic,{position:item.position,toCheck:toCheck(item)}):missingCard(item,toCheck(item)))));
   if(shown.length>visible.length)main.append(element('div',{style:'display:flex;justify-content:center;margin-top:30px'},action(t('loadMore')+' · '+visible.length+' / '+shown.length,()=>{visibleCount+=60;render();})));
 }
-function missingCard(item){
+function missingCard(item,toCheck){
   return element('article',{class:'comic-card order-missing','data-order-missing':String(item.position)},
     element('div',{class:'comic-cover order-missing-cover','aria-hidden':'true'},element('span',{class:'order-missing-mark',text:'?'}),element('span',{class:'order-badge',text:String(item.position)})),
-    element('div',{class:'comic-info'},element('h3',{class:'comic-title',text:item.title}),element('p',{class:'comic-meta',text:t('notInLibrary')})));
+    element('div',{class:'comic-info'},element('h3',{class:'comic-title',text:item.title}),element('p',{class:'comic-meta',text:t('notInLibrary')}),toCheck?doubtPill(toCheck):null));
+}
+// An item of a reading order its sources did not confirm: a small mark he can
+// tap to read why, and to say he checked it himself.
+function doubtPill(onTap){return action('? '+t('toCheck'),onTap,'doubt-pill',{'data-to-check':'','aria-label':t('toCheckTitle')});}
+function confirmChecked(collectionId,item){
+  const {body}=openModal(t('toCheckTitle'));
+  body.append(text(t('toCheckText')),element('div',{class:'row'},
+    action(t('confirmChecked'),()=>{try{if(store.confirmInCollection(collectionId,item)){scheduleSync();collectionsChanged();toast(t('checkedToast'));}}catch(error){toast(publicError(error,t('storageError')));}closeModal();render();},'button primary',{'data-confirm-checked':''}),
+    action(t('cancel'),closeModal,'button ghost')));
+}
+// Where a reading order was checked: the pages, each opening in the browser.
+function sourcesLine(sources){
+  const list=(Array.isArray(sources)?sources:[]).filter(source=>/^https?:\/\//i.test(source?.url||''));
+  if(!list.length)return null;
+  const line=element('p',{class:'order-sources'},element('span',{text:'✓ '+t('orderChecked')+' '}));
+  list.forEach((source,at)=>{if(at)line.append(' · ');line.append(element('a',{href:source.url,target:'_blank',rel:'noopener noreferrer',text:source.title||source.url}));});
+  return line;
 }
 function editCollection(id) {
   const collection=store.state.collections.find(c=>c.id===id);
@@ -1098,7 +1244,7 @@ function renderAssistant() {
     const controller=new AbortController();aiBusy=controller;sendButton.textContent=L.stop;
     let frame=0,latest='';
     // Collections it proposes in this answer (shown as cards to confirm).
-    const proposals=[],tools={...context.tools,...collectionTools(libraryIndex,{collections:()=>store.state.collections,proposals})};
+    const proposals=[],tools={...context.tools,...collectionTools(libraryIndex,{collections:()=>store.state.collections,proposals}),...comicDetailsTools(libraryIndex,{readDetails:comicDetails})};
     try{
       let reply;
       try{reply=await askAssistant({key:assistantStore.key,messages:aiChat.map(forHistory),system:systemPrompt(context.text,store.state.settings.language),signal:controller.signal,web:assistantStore.options.web,tools,
@@ -1127,22 +1273,23 @@ function forHistory(message){
 function proposalCards(message){return (message.proposals||[]).map(proposal=>proposalCard(message,proposal));}
 function proposalCard(message,proposal){
   const L=aiText(),comicsById=new Map(store.state.comics.map(c=>[c.id,c]));
-  const items=collectionItems({comicIds:proposal.comicIds,missing:proposal.missing},comicsById);
-  const comicCount=items.filter(item=>item.type==='comic').length,missingCount=items.length-comicCount;
+  const items=collectionItems({comicIds:proposal.comicIds,missing:proposal.missing,doubtful:proposal.doubtful},comicsById);
+  const comicCount=items.filter(item=>item.type==='comic').length,missingCount=items.length-comicCount,unsureCount=items.filter(item=>item.doubtful).length;
   const target=proposal.replaceId?store.state.collections.find(c=>c.id===proposal.replaceId):null,updating=Boolean(target);
-  const row=item=>element('li',{class:item.type==='missing'?'is-missing':''},element('span',{class:'ai-collection-n',text:String(item.position)}),
-    element('span',{class:'ai-collection-name',text:item.type==='comic'?(item.comic.metadata.title||item.comic.name):item.title}),item.type==='missing'?element('em',{text:L.notInLibrary}):null);
+  const row=item=>element('li',{class:item.type==='missing'?'is-missing':'','data-doubtful':item.doubtful?'':null},element('span',{class:'ai-collection-n',text:String(item.position)}),
+    element('span',{class:'ai-collection-name',text:item.type==='comic'?(item.comic.metadata.title||item.comic.name):item.title}),
+    item.type==='missing'||item.doubtful?element('span',{class:'ai-collection-tags'},item.type==='missing'?element('em',{text:L.notInLibrary}):null,item.doubtful?element('em',{class:'doubt-pill',text:'? '+t('toCheck')}):null):null);
   const list=element('ol',{class:'ai-collection-list'},items.slice(0,5).map(row));
   const more=items.length>5?action(L.seeOrder.replace('{count}',items.length),()=>{list.replaceChildren(...items.map(row));more.remove();},'text-button ai-collection-more'):null;
   const actions=element('div',{class:'ai-collection-actions row'});
   const card=element('section',{class:'ai-collection-card','data-collection-proposal':proposal.name},
     element('p',{class:'eyebrow',text:updating||proposal.state==='updated'?L.updateEyebrow:L.newEyebrow}),element('h4',{text:proposal.name}),
-    text([L.inOrder.replace('{count}',comicCount),missingCount?L.missingCount.replace('{count}',missingCount):'',updating?L.replaces.replace('{name}',target.name):''].filter(Boolean).join(' · ')),
-    list,more,actions);
+    text([L.inOrder.replace('{count}',comicCount),missingCount?L.missingCount.replace('{count}',missingCount):'',unsureCount?t('orderToCheck',{count:unsureCount}):'',updating?L.replaces.replace('{name}',target.name):''].filter(Boolean).join(' · ')),
+    sourcesLine(proposal.sources),list,more,actions);
   function settle(state,collectionId=''){proposal.state=state;if(collectionId)proposal.collectionId=collectionId;assistantStore.saveChat(aiChat);draw();}
   function confirm(){
     try{
-      const saved=store.saveOrderedCollection({id:target?target.id:'',name:proposal.name,comicIds:proposal.comicIds,missing:proposal.missing});
+      const saved=store.saveOrderedCollection({id:target?target.id:'',name:proposal.name,comicIds:proposal.comicIds,missing:proposal.missing,sources:proposal.sources||[],doubtful:proposal.doubtful||[]});
       if(store.lastError){toast(t('storageError'));return;}
       settle(target?'updated':'created',saved.id);scheduleSync();collectionsChanged();toast(target?L.updatedToast:L.createdToast);
     }catch(error){toast(publicError(error,t('storageError')));}
@@ -1188,15 +1335,62 @@ function renderSettings() {
     settingRow(t('swipeResistance'),t('swipeResistanceDetail'),swipeResistanceControl()),
     settingRow(t('buffer'),t('bufferDetail'),selectControl(t('buffer'),[16,32,64,128,256].map(n=>[String(n),n+' MB']),String(store.state.settings.cacheMiB),value=>{store.setSettings({cacheMiB:Number(value)});changed();},'input')),
     mega.connected?element('div',{class:'settings-row'},element('div',{},element('h3',{text:t('refreshLibrary')}),text(t('refreshLibraryDetail')),element('p',{class:'muted','data-library-check':'1',text:libraryCheckText(),style:'margin-top:6px;color:var(--lime,#c5ef62)'})),action(t('refreshLibrary'),()=>{void refreshLibrary({announce:true});renderSettingsCheck();},'button secondary compact',{'data-refresh-library':'1'})):'',
+    store.state.comics.some(c=>c.source==='mega')?settingRow(t('tidyTitle'),t('tidyDetail'),action(t('tidyOpen'),openTidyMega,'button secondary compact',{'data-open-tidy':''})):'',
     settingRow(t('appVersion'),(document.querySelector('.sidebar-version span')?.textContent||'').replace(/^IPAD · /,'CloudPanels '),null),
     settingRow(t('clearBuffer'),formatBytes(reader.bufferedBytes||0),action(t('clearBuffer'),()=>{reader.clearBuffer();demoFiles.clear();clearArchiveListings();toast(t('bufferCleared'));render();},'button secondary compact')),
     settingRow(t('clearCovers'),t('coversDetail'),action(t('clearCovers'),async()=>{releaseCoverView();await covers.clear();await reader.clearThumbnails?.();toast(t('coversCleared'));render();},'button secondary compact')),
     cloud.configured?cloudSyncRow():element('div',{class:'settings-row'},element('div',{},element('h3',{text:t('syncTitle')}),text(t('syncDetail')),element('p',{class:'muted','data-sync-status':'1',text:syncStatusText(),style:'margin-top:6px;color:var(--lime,#c5ef62)'})),action(t('syncNow'),()=>{if(!mega.canSync){toast(t('syncNeedsAccount'));return;}void syncWithMega({pull:true,announce:true});},'button secondary compact')),
     settingRow(t('diagTitle'),diagnosticsEntries().length||aloudEvents().length?t('diagDetail'):t('diagEmpty'),element('div',{class:'row'},action(t('diagSend'),()=>sendReport(),'button secondary compact'),action(t('diagCopy'),async()=>{const report=diagnosticsReport();try{await navigator.clipboard.writeText(report);toast(t('diagCopied'));}catch{const {body}=openModal(t('diagTitle'));const area=element('textarea',{class:'input',rows:12,readonly:true});area.value=report;body.append(area);area.select();}},'button secondary compact'))),
+    offline.available?element('div',{class:'settings-row','data-auto-offline-row':''},element('div',{},element('h3',{text:t('autoOffline')}),text(t('autoOfflineDetail')),
+      autoOfflineLimit()?element('p',{class:'muted','data-auto-offline-status':'',text:autoOfflineStatus(),style:'margin-top:6px;color:var(--lime,#c5ef62)'}):''),
+      selectControl(t('autoOffline'),[['',t('autoOfflineOff')],...[['500','500 MB'],['1000','1 GB'],['2000','2 GB'],['4000','4 GB']].map(([value,size])=>[value,t('autoOfflineUpTo',{size})])],store.state.settings.autoOffline||'',setAutoOffline,'input')):'',
     offline.available?settingRow(t('offlineStorage'),t('offlineStorageDetail',{count:offline.ids.size,size:formatBytes(offline.totalBytes)}),action(t('clearOffline'),async()=>{for(const id of [...offline.ids.keys()])await offline.remove(id).catch(()=>{});toast(t('offlineCleared'));render();},'button secondary compact',{disabled:!offline.ids.size})):'');
   main.append(settings,element('section',{class:'card section'},element('h3',{text:t('backup')}),text(t('backupDetail')),element('div',{class:'row',style:'margin-top:17px'},action(t('exportBackup'),exportBackup),action(t('importBackup'),importBackup))),
     element('section',{class:'card section'},element('h3',{text:t('cloudConnection')}),text(t('cloudConnectionDetail')),element('div',{class:'row',style:'margin-top:17px'},action(mega.connected?t('manageMega'):t('connectMega'),openConnection,'button primary'),mega.connected?action(t('disconnect'),disconnect,'button secondary'):null)),
     element('div',{class:'grid section'},window.Capacitor?.isNativePlatform?.()?null:element('section',{class:'card'},element('h3',{text:t('homeScreen')}),text(t('homeScreenDetail'))),element('section',{class:'card'},element('h3',{text:t('formats')}),text(t('formatsDetail')),action(t('tryReader'),openDemo,'button secondary compact',{style:'margin-top:14px'}))));
+}
+// Organize MEGA: the comics he finished that are still outside the folder of
+// read comics, folder by folder. Only a list (to read, copy or send): he moves
+// the files in MEGA himself, and nothing here writes to MEGA.
+function openTidyMega(){
+  const {body,current}=openModal(t('tidyTitle'),t('tidySubtitle'));
+  const candidates=readFolderCandidates(store.state.comics);
+  let readFolder=store.state.settings.readFolder||'';
+  if(readFolder&&!candidates.includes(readFolder)&&!store.state.comics.some(c=>c.source==='mega'&&isInsideFolder(c,readFolder.split(' / '))))readFolder='';
+  const choose=selectControl(t('tidyReadFolder'),[['',t('tidyAuto')],...candidates.map(path=>[path,path])],readFolder,value=>{readFolder=value;store.setSettings({readFolder:value});draw();},'input');
+  choose.setAttribute('data-tidy-folder','');
+  const summary=element('p',{class:'tidy-summary','data-tidy-summary':''}),note=text('','notice info tidy-note'),list=element('div',{class:'tidy-list'});
+  const buttons=element('div',{class:'row'},action(t('tidySend'),()=>sendTidy(),'button primary compact',{'data-tidy-send':''}),action(t('tidyCopy'),()=>void copyTidy(),'button secondary compact',{'data-tidy-copy':''}));
+  body.append(element('label',{class:'field'},element('span',{text:t('tidyReadFolder')}),choose),note,summary,buttons,list,text(t('tidyAfter',{refresh:t('refreshLibrary')})));
+  let report=null;
+  const labels=()=>({rootName:t('tidyRoot'),readOf:t('tidyReadOf'),whole:t('tidyWholeShort')});
+  function draw(){
+    if(!current())return;
+    report=tidyReport(store.state.comics,store.state.progress,{readFolder});
+    note.hidden=Boolean(readFolder||candidates.length);note.textContent=t('tidyNoReadFolder');
+    summary.textContent=report.readCount?[t('tidySummary',{count:report.readCount,folders:report.folders.length}),report.wholeCount?t('tidyWholeCount',{count:report.wholeCount}):''].filter(Boolean).join(' · '):t('tidyEmpty');
+    buttons.hidden=!report.readCount;
+    list.replaceChildren(...report.folders.slice(0,300).map(folder=>element('details',{class:'tidy-folder'+(folder.whole?' is-whole':''),'data-tidy-path':folder.path},
+      element('summary',{},element('span',{class:'tidy-path',text:folder.path||t('tidyRoot')}),
+        element('span',{class:'tidy-count',text:t('tidyReadOf').replace('{read}',folder.read.length).replace('{total}',folder.total)}),
+        folder.whole?element('span',{class:'tidy-whole',text:'✓ '+t('tidyWhole')}):null),
+      element('ul',{},folder.read.slice(0,500).map(comic=>element('li',{text:comic.name}))))));
+  }
+  function sendTidy(){
+    try{
+      const now=new Date(),time=now.toLocaleString(store.state.settings.language==='en'?'en-US':store.state.settings.language,{dateStyle:'short',timeStyle:'short'});
+      const subject=`CloudPanels — ${t('tidyTitle')} — ${time}`;
+      const head=[`# ${t('tidyTitle')}`,summary.textContent,`${t('tidyReadFolder')}: ${readFolder||t('tidyAuto')}`,''];
+      const bytes=reportPdf({title:subject,lines:[...head,...tidyLines(report,labels())],created:now});
+      sharePdf({bytes,name:`CloudPanels-${t('tidyFile')}-${fileStamp(now)}.pdf`,subject,text:t('tidyMailBody'),saved:t('tidySaved')});
+    }catch(error){diag('tidy-pdf',error);toast(t('diagSendFailed'));}
+  }
+  async function copyTidy(){
+    const value=[t('tidyTitle'),summary.textContent,'',...tidyLines(report,{...labels(),heading:false})].join('\n').trim();
+    try{await navigator.clipboard.writeText(value);toast(t('tidyCopied'));}
+    catch{const area=element('textarea',{class:'input',rows:12,readonly:true});area.value=value;list.before(area);area.select();}
+  }
+  draw();
 }
 function exportBackup() {
   try{const blob=new Blob([store.exportBackup()],{type:'application/json'}),url=URL.createObjectURL(blob),link=element('a',{href:url,download:'CloudPanels-backup-'+new Date().toISOString().slice(0,10)+'.json'});document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),5000);}catch(error){toast(publicError(error,t('storageError')));}
@@ -1383,6 +1577,7 @@ if('serviceWorker' in navigator && location.protocol==='https:'){ // Lets the in
 }
 appReady=true;
 render();perf.mark('first-render');
+scheduleAutoOffline(15000);
 startupNotice?.remove();document.body.classList.remove('account-starting');
 // ---- Sync between devices through the CloudPanels sync account ----------------
 // Only reading positions (read / in progress / unread, page and panel) travel.

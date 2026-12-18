@@ -3605,6 +3605,17 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
     get bufferedBytes() { return (rangeBuffer?.bytes || 0) + (rangeBuffer?.wholeBytes || 0) + (book?.bufferedBytes || 0); },
     /** Turning, loading or looking at a page, or a finger on it: background work waits. */
     busy() { return Boolean(dialog.open && (loading || turning || pager || gesture || pinch || balloonTurning || analysisPending)); },
+    /** The open comic's whole file, once all of it is in temporary memory (a
+     * CBZ read from the cloud): to keep it on the device without downloading
+     * it again. `blob()` makes the copy when it is wanted. null otherwise. */
+    wholeFile() {
+      try {
+        const buffer = rangeBuffer, open = comic;
+        if (!dialog.open || !open?.id || !buffer?.chunks || !(buffer.source?.size > 0) || buffer.wholeBytes !== buffer.source.size) return null;
+        const chunks = buffer.chunks.slice();
+        return { id: open.id, size: buffer.source.size, blob: () => new Blob(chunks) };
+      } catch { return null; }
+    },
     /**
      * What the reader is doing, for the diagnostics' black box (no comic names):
      * where in the comic, which reading modes, what it is busy with.

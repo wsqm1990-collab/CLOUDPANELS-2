@@ -248,6 +248,33 @@ test('a collection made on the phone shows on the iPad, in its order, with its g
   assert.deepEqual(await syncReadingPositions({ cloud: ipad, store: ipadLibrary }), { applied: 0, sent: false });
 });
 
+test('a checked reading order brings its sources and its doubtful issues to the other device', async () => {
+  const { server, phone, ipad } = await twoDevices();
+  const phoneLibrary = library([comic('mega:A', 'Secret Wars 1.cbr'), comic('mega:B', 'Secret Wars 2.cbr'), comic('mega:C', 'Secret Wars 3.cbr')]);
+  const ipadLibrary = library([comic('mega:x:A', 'Secret Wars 1.cbr'), comic('mega:x:B', 'Secret Wars 2.cbr'), comic('mega:C', 'Secret Wars 3.cbr')]);
+  const saga = phoneLibrary.saveOrderedCollection({ name: 'Secret Wars', comicIds: ['mega:A', 'mega:B', 'mega:C'], doubtful: ['mega:B'],
+    missing: [{ title: 'Secret Wars #0', before: 'mega:B', doubtful: true }, { title: 'Battleworld #1', before: 'mega:C' }],
+    sources: [{ title: 'Comic Book Herald', url: 'https://www.comicbookherald.com/secret-wars-2015' }, { title: 'Metron', url: 'https://metron.cloud/series/secret-wars-2015/' }] });
+  assert.deepEqual(await syncReadingPositions({ cloud: phone, store: phoneLibrary }), { applied: 0, sent: true });
+  const shared = server.rows.get('walter@example.com').data.collections[saga.id];
+  assert.deepEqual(shared.doubtful, [1], 'kept by place, so it works where the ids differ');
+  assert.deepEqual(shared.missing, [{ title: 'Secret Wars #0', at: 1, doubtful: true }, { title: 'Battleworld #1', at: 2 }]);
+  assert.equal(shared.sources.length, 2);
+  await syncReadingPositions({ cloud: ipad, store: ipadLibrary });
+  const there = ipadLibrary.state.collections.find(c => c.id === saga.id);
+  assert.deepEqual(there.doubtful, ['mega:x:B']);
+  assert.deepEqual(there.missing, [{ title: 'Secret Wars #0', before: 'mega:x:B', doubtful: true }, { title: 'Battleworld #1', before: 'mega:C' }]);
+  assert.deepEqual(there.sources, saga.sources);
+  // Nothing goes back and forth when nothing changed.
+  assert.deepEqual(await syncReadingPositions({ cloud: phone, store: phoneLibrary }), { applied: 0, sent: false });
+  assert.deepEqual(await syncReadingPositions({ cloud: ipad, store: ipadLibrary }), { applied: 0, sent: false });
+  // Corrected by hand on the iPad (the doubtful one taken out): the phone gets it, doubt gone.
+  ipadLibrary.setCollectionComics(saga.id, ['mega:x:A', 'mega:C']); at(ipadLibrary, saga.id, '2099-01-01T00:00:00.000Z');
+  await syncReadingPositions({ cloud: ipad, store: ipadLibrary }); await syncReadingPositions({ cloud: phone, store: phoneLibrary });
+  const back = phoneLibrary.state.collections.find(c => c.id === saga.id);
+  assert.deepEqual(back.comicIds, ['mega:A', 'mega:C']); assert.equal(back.doubtful, undefined); assert.equal(back.sources.length, 2);
+});
+
 test('a collection changed on one device changes on the other; a deletion goes too and does not come back', async () => {
   const { phone, ipad } = await twoDevices();
   const files = [comic('mega:A', 'One.cbz'), comic('mega:B', 'Two.cbz'), comic('mega:C', 'Three.cbz')];

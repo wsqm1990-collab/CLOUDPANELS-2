@@ -164,13 +164,17 @@ function cleanDocument(value) {
 
 // ---- What is synced: collections ---------------------------------------------
 // In the shared document: { collections: { id: { name, comics: [{ id, name,
-// size }] (in order), ordered, missing: [{ title, at }] (at: the place in
-// `comics` it comes before, -1 at the end), createdAt, updatedAt } or
+// size }] (in order), ordered, missing: [{ title, at, doubtful? }] (at: the
+// place in `comics` it comes before, -1 at the end), sources?: [{ title, url }]
+// (where a reading order was checked), doubtful?: [places in `comics` not
+// confirmed there], createdAt, updatedAt } or
 // { deleted: true, updatedAt } } }. The newest version of each one wins. A
 // collection missing from the document is not deleted (an older version of
 // the app leaves them out): only a deletion says so.
 const SYNCED_COMICS = 5000, SYNCED_COLLECTIONS = 1000;
 const isTime = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
+const cleanSources = value => (Array.isArray(value) ? value : []).filter(s => s && typeof s === 'object' && typeof s.url === 'string' && s.url.length <= 500 && /^https?:\/\/[^\s]+$/i.test(s.url))
+  .slice(0, 8).map(s => ({ title: typeof s.title === 'string' && s.title.trim() ? s.title.slice(0, 160) : s.url.replace(/^https?:\/\//i, '').slice(0, 160), url: s.url }));
 function cleanCollections(value) {
   const out = {};
   if (!value || typeof value !== 'object' || Array.isArray(value)) return out;
@@ -183,8 +187,9 @@ function cleanCollections(value) {
     const comics = (Array.isArray(entry.comics) ? entry.comics : []).filter(c => c && typeof c === 'object' && typeof c.id === 'string' && c.id && c.id.length <= 180)
       .slice(0, SYNCED_COMICS).map(c => ({ id: c.id, name: typeof c.name === 'string' ? c.name.slice(0, 260) : '', size: Number.isSafeInteger(c.size) ? c.size : 0 }));
     const missing = (Array.isArray(entry.missing) ? entry.missing : []).filter(m => m && typeof m.title === 'string' && m.title.trim()).slice(0, 300)
-      .map(m => ({ title: m.title.slice(0, 200), at: Number.isInteger(m.at) && m.at >= 0 && m.at < comics.length ? m.at : -1 }));
-    out[id] = { name, comics, ordered: entry.ordered === true, missing, createdAt: isTime(entry.createdAt) ? entry.createdAt : entry.updatedAt, updatedAt: entry.updatedAt };
+      .map(m => ({ title: m.title.slice(0, 200), at: Number.isInteger(m.at) && m.at >= 0 && m.at < comics.length ? m.at : -1, ...(m.doubtful === true ? { doubtful: true } : {}) }));
+    const sources = cleanSources(entry.sources), doubtful = [...new Set((Array.isArray(entry.doubtful) ? entry.doubtful : []).filter(at => Number.isInteger(at) && at >= 0 && at < comics.length))];
+    out[id] = { name, comics, ordered: entry.ordered === true, missing, ...(sources.length ? { sources } : {}), ...(doubtful.length ? { doubtful } : {}), createdAt: isTime(entry.createdAt) ? entry.createdAt : entry.updatedAt, updatedAt: entry.updatedAt };
   }
   return out;
 }
@@ -199,11 +204,16 @@ function localCollection(id, entry, index) {
   const missing = entry.missing.map(m => {
     let before = '';
     if (m.at >= 0) for (let at = m.at; at < found.length; at++) if (found[at]) { before = found[at]; break; }
-    return { title: m.title, before };
+    return { title: m.title, before, ...(m.doubtful ? { doubtful: true } : {}) };
   });
-  return { id, name: entry.name, comicIds, ordered: entry.ordered, missing: entry.ordered ? missing : [], createdAt: entry.createdAt, updatedAt: entry.updatedAt };
+  const value = { id, name: entry.name, comicIds, ordered: entry.ordered, missing: entry.ordered ? missing : [], createdAt: entry.createdAt, updatedAt: entry.updatedAt };
+  if (entry.ordered && entry.sources?.length) value.sources = entry.sources;
+  const doubtful = entry.ordered ? [...new Set((entry.doubtful || []).map(at => found[at]).filter(Boolean))] : [];
+  if (doubtful.length) value.doubtful = doubtful;
+  return value;
 }
-const sameCollection = (a, b) => JSON.stringify([a.name, a.comicIds, Boolean(a.ordered), a.ordered ? a.missing || [] : []]) === JSON.stringify([b.name, b.comicIds, Boolean(b.ordered), b.ordered ? b.missing || [] : []]);
+const checks = c => c.ordered ? [c.missing || [], c.sources || [], c.doubtful || []] : [];
+const sameCollection = (a, b) => JSON.stringify([a.name, a.comicIds, Boolean(a.ordered), checks(a)]) === JSON.stringify([b.name, b.comicIds, Boolean(b.ordered), checks(b)]);
 
 /** Collections from other devices to take: [{ type: 'put', value } | { type: 'delete', id, at }]. */
 export function incomingCollections(state, remote) {
@@ -235,8 +245,11 @@ function mergeCollections(state, document) {
     const refs = collection.comicIds.map(id => comics.get(id)).filter(Boolean).slice(0, SYNCED_COMICS);
     const place = new Map(refs.map((comic, at) => [comic.id, at]));
     shared[collection.id] = { name: collection.name, comics: refs.map(c => ({ id: c.id, name: c.name, size: c.size })), ordered: collection.ordered === true,
-      missing: collection.ordered ? (collection.missing || []).map(m => ({ title: m.title, at: m.before && place.has(m.before) ? place.get(m.before) : -1 })) : [],
+      missing: collection.ordered ? (collection.missing || []).map(m => ({ title: m.title, at: m.before && place.has(m.before) ? place.get(m.before) : -1, ...(m.doubtful ? { doubtful: true } : {}) })) : [],
       createdAt: collection.createdAt || time, updatedAt: time };
+    const sources = collection.ordered ? cleanSources(collection.sources) : [], doubtful = collection.ordered ? (collection.doubtful || []).filter(id => place.has(id)).map(id => place.get(id)) : [];
+    if (sources.length) shared[collection.id].sources = sources;
+    if (doubtful.length) shared[collection.id].doubtful = doubtful;
     changed++;
   }
   for (const gone of state?.deletedCollections || []) {

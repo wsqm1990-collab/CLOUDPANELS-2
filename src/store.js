@@ -9,6 +9,8 @@ export const MAX_BOOKMARKS = 5000;
 const SOURCES = new Set(['mega', 'local', 'demo']);
 const STATUSES = new Set(['unread', 'reading', 'finished']);
 const META_KEYS = ['title', 'series', 'volume', 'issue', 'publisher', 'year', 'characters', 'tags'];
+/** Automatic offline: off ('') or the room it may take, in MB. */
+export const AUTO_OFFLINE = Object.freeze(['', '500', '1000', '2000', '4000']);
 const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype']);
 const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const now = () => new Date().toISOString();
@@ -25,17 +27,31 @@ const newId = prefix => prefix + ':' + (globalThis.crypto?.randomUUID?.() || `${
 const stamp = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : now();
 // A reading-order collection's missing issues: a title, and the comic each one comes before ('' = at the end).
 const missingIssues = value => (Array.isArray(value) ? value : []).filter(entry => entry && typeof entry === 'object' && string(entry.title, 200)).slice(0, MAX_MISSING)
-  .map(entry => ({ title: string(entry.title, 200), before: idValue(entry.before) || '' }));
+  .map(entry => ({ title: string(entry.title, 200), before: idValue(entry.before) || '', ...(entry.doubtful === true ? { doubtful: true } : {}) }));
+// Where a reading order was checked (pages on the web): up to 8, http(s) only.
+export const collectionSources = value => (Array.isArray(value) ? value : []).filter(entry => entry && typeof entry === 'object' && /^https?:\/\/[^\s]+$/i.test(String(entry.url || '')) && String(entry.url).length <= 500)
+  .slice(0, 8).map(entry => ({ title: string(entry.title, 160) || String(entry.url).replace(/^https?:\/\//i, '').slice(0, 160), url: String(entry.url) }));
+// The comics of a reading order not confirmed in those sources (only comics it holds).
+const doubtfulIds = (value, comicIds) => { const held = new Set(comicIds); return [...new Set((Array.isArray(value) ? value : []).filter(id => held.has(id)))]; };
+// A reading order's sources and doubts, kept only when there are any.
+const withChecks = (entry, value) => {
+  const sources = collectionSources(value?.sources), doubtful = doubtfulIds(value?.doubtful, entry.comicIds);
+  if (sources.length) entry.sources = sources; else delete entry.sources;
+  if (doubtful.length) entry.doubtful = doubtful; else delete entry.doubtful;
+  return entry;
+};
 // Collections deleted here: their id and when, the newest kept.
 const tombstones = value => { const latest = new Map();
   for (const entry of Array.isArray(value) ? value : []) { const id = idValue(entry?.id); if (!id || typeof entry.at !== 'string' || !Number.isFinite(Date.parse(entry.at))) continue; const at = new Date(entry.at).toISOString(); if (!latest.has(id) || at > latest.get(id)) latest.set(id, at); }
   return [...latest].map(([id, at]) => ({ id, at })).sort((a, b) => a.at.localeCompare(b.at)).slice(-1000); };
 // A comic that changed its identity (moved or converted) keeps its places in collections.
 const swapCollection = (collection, swap) => ({ ...collection, comicIds: [...new Set(collection.comicIds.map(swap))],
-  ...(Array.isArray(collection.missing) ? { missing: collection.missing.map(entry => entry.before ? { ...entry, before: swap(entry.before) } : entry) } : {}) });
+  ...(Array.isArray(collection.missing) ? { missing: collection.missing.map(entry => entry.before ? { ...entry, before: swap(entry.before) } : entry) } : {}),
+  ...(Array.isArray(collection.doubtful) ? { doubtful: [...new Set(collection.doubtful.map(swap))] } : {}) });
 // A comic that left a collection: the missing issues placed before it move to the comic after it.
 const withoutComic = (collection, id) => { const comicIds = collection.comicIds.filter(value => value !== id);
-  return collection.ordered ? { ...collection, comicIds, missing: reanchorMissing(collection.missing, collection.comicIds, comicIds) } : { ...collection, comicIds }; };
+  const doubtful = Array.isArray(collection.doubtful) ? { doubtful: collection.doubtful.filter(value => value !== id) } : {};
+  return collection.ordered ? { ...collection, comicIds, missing: reanchorMissing(collection.missing, collection.comicIds, comicIds), ...doubtful } : { ...collection, comicIds }; };
 const list = (value, max = 64) => Array.isArray(value) ? [...new Set(value.map(v => string(v, 120)).filter(Boolean))].slice(0, max) : [];
 const defaultState = () => ({version: 1, comics: [], progress: {}, retired: {}, collections: [], deletedCollections: [], favorites: [], readLater: [], bookmarks: [], settings: {language: 'en', readerSpread: true, cacheMiB: 64, readingDirection: 'ltr', readerFitMode: 'whole', readerGuided: false, readerGuidedPlus: false, readerReadAloud: false, readerNaturalVoice: false, readerMusic: false, readerSoundEffects: false, readerVoiceSpeed: 1, readerScreenOff: false, readerDescribe: false, readerCropBorders: false, readerReadableBalloons: 'off', readerTranslate: false, readerTranslateTo: '', readerEnlargeBalloons: false, readerBalloonSteps: 'off', readerBalloonPause: 'medium', readerBalloonSpeed: 'normal', readerQuickMenu: false, readerQuickActions: [...QUICK_DEFAULT], readerNavigationSeconds: 3, readerSwipeResistance: 3, readerPageAnimation: 'slide', readerPageDuration: 420, readerBackground: 'black', readerBrightness: 1, readerContrast: 1, spoilers: false}, panels: {}});
 
@@ -148,7 +164,9 @@ function settings(value, previous = defaultState().settings) {
     readerQuickMenu: typeof value.readerQuickMenu === 'boolean' ? value.readerQuickMenu : previous.readerQuickMenu === true,
     readerQuickActions: quickActions(Array.isArray(value.readerQuickActions) ? value.readerQuickActions : previous.readerQuickActions),
     readerTurnMode: ['both', 'swipe', 'tap'].includes(value.readerTurnMode) ? value.readerTurnMode : (['both', 'swipe', 'tap'].includes(previous.readerTurnMode) ? previous.readerTurnMode : 'both'),
-    spoilers: typeof value.spoilers === 'boolean' ? value.spoilers : previous.spoilers};
+    spoilers: typeof value.spoilers === 'boolean' ? value.spoilers : previous.spoilers,
+    autoOffline: AUTO_OFFLINE.includes(value.autoOffline) ? value.autoOffline : (AUTO_OFFLINE.includes(previous.autoOffline) ? previous.autoOffline : ''),
+    readFolder: typeof value.readFolder === 'string' ? value.readFolder.slice(0, 500) : (typeof previous.readFolder === 'string' ? previous.readFolder.slice(0, 500) : '')};
 }
 
 function sanitizeState(raw) {
@@ -201,7 +219,7 @@ function sanitizeState(raw) {
     const listed = Array.isArray(value.comicIds) ? [...new Set(value.comicIds.filter(v => idValue(v)))] : [];
     const entry = {id, name, comicIds: listed.filter(v => seen.has(v)).slice(0, MAX_COMICS), createdAt: stamp(value.createdAt), updatedAt: stamp(value.updatedAt || value.createdAt)};
     // A collection in its own reading order (made with the comics assistant), with the issues not in the library.
-    if (value.ordered === true) { entry.ordered = true; entry.missing = reanchorMissing(missingIssues(value.missing), listed, entry.comicIds); }
+    if (value.ordered === true) { entry.ordered = true; entry.missing = reanchorMissing(missingIssues(value.missing), listed, entry.comicIds); withChecks(entry, value); }
     result.collections.push(entry);
   }
   // Collections deleted on this device (so another device does not bring them back).
@@ -481,9 +499,21 @@ export class LibraryStore {
     if (!Array.isArray(ids)) throw new Error('Choose comics for this collection.');
     const known = new Set(this.state.comics.map(c => c.id)), before = value.comicIds;
     value.comicIds = [...new Set(ids.filter(v => idValue(v) && known.has(v)))];
-    if (value.ordered) value.missing = reanchorMissing(value.missing, before, value.comicIds);
+    if (value.ordered) { value.missing = reanchorMissing(value.missing, before, value.comicIds); withChecks(value, value); }
     value.updatedAt = now();
     this.save(); return this.state.collections.find(c => c.id === id);
+  }
+  /** He checked an issue of a reading order himself: it is no longer marked as doubtful. */
+  confirmInCollection(id, { comicId = '', missingTitle = '' } = {}) {
+    const value = this.state.collections.find(c => c.id === id); if (!value) throw new Error('Collection not found.');
+    let changed = false;
+    if (comicId && Array.isArray(value.doubtful) && value.doubtful.includes(comicId)) {
+      value.doubtful = value.doubtful.filter(v => v !== comicId); if (!value.doubtful.length) delete value.doubtful; changed = true;
+    }
+    const entry = missingTitle && Array.isArray(value.missing) ? value.missing.find(m => m.title === missingTitle && m.doubtful) : null;
+    if (entry) { delete entry.doubtful; changed = true; }
+    if (changed) { value.updatedAt = now(); this.save(); }
+    return changed;
   }
   /** Deletes a collection, remembering when (so it is deleted on the other devices too). */
   deleteCollection(id) {
@@ -508,7 +538,7 @@ export class LibraryStore {
       if (!id || !name) continue;
       const listed = Array.isArray(value.comicIds) ? [...new Set(value.comicIds.filter(v => idValue(v)))] : [];
       const entry = { id, name, comicIds: listed.filter(v => known.has(v)).slice(0, MAX_COMICS), createdAt: stamp(value.createdAt), updatedAt: stamp(value.updatedAt) };
-      if (value.ordered === true) { entry.ordered = true; entry.missing = reanchorMissing(missingIssues(value.missing), listed, entry.comicIds); }
+      if (value.ordered === true) { entry.ordered = true; entry.missing = reanchorMissing(missingIssues(value.missing), listed, entry.comicIds); withChecks(entry, value); }
       const at = this.state.collections.findIndex(c => c.id === id);
       if (at >= 0) this.state.collections[at] = entry;
       else if (this.state.collections.length < 1000) this.state.collections.push(entry);
@@ -519,7 +549,7 @@ export class LibraryStore {
     this.save(); return applied;
   }
   /** A collection in its own reading order (made with the comics assistant): a new one, or the one `id` replaced. */
-  saveOrderedCollection({ id = '', name, comicIds, missing = [] } = {}) {
+  saveOrderedCollection({ id = '', name, comicIds, missing = [], sources = [], doubtful = [] } = {}) {
     name = string(name, 160); if (!name) throw new Error('Name your collection.');
     if (!Array.isArray(comicIds)) throw new Error('Choose comics for this collection.');
     const known = new Set(this.state.comics.map(c => c.id)), listed = [...new Set(comicIds.filter(v => idValue(v)))];
@@ -531,6 +561,7 @@ export class LibraryStore {
       value = { id: newId('collection'), name, comicIds: [], createdAt: now() }; this.state.collections.push(value);
     }
     Object.assign(value, { name, comicIds: ids, ordered: true, missing: reanchorMissing(missingIssues(missing), listed, ids), updatedAt: now() });
+    withChecks(value, { sources, doubtful });
     this.save(); return this.state.collections.find(c => c.id === value.id);
   }
   related(id, limit = 6) {

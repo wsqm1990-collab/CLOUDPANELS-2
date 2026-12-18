@@ -22,13 +22,15 @@ export function collectionItems(collection, comicsById) {
     if (entry.before && present.has(entry.before)) { if (!before.has(entry.before)) before.set(entry.before, []); before.get(entry.before).push(entry); }
     else atEnd.push(entry);
   }
+  // (Issues whose place the sources did not confirm carry doubtful: true.)
+  const unsure = new Set(Array.isArray(collection?.doubtful) ? collection.doubtful : []), doubt = yes => yes ? { doubtful: true } : {};
   const items = []; let position = 0;
   for (const id of ids) {
-    for (const entry of before.get(id) || []) items.push({ type: 'missing', title: entry.title, position: ++position });
+    for (const entry of before.get(id) || []) items.push({ type: 'missing', title: entry.title, position: ++position, ...doubt(entry.doubtful === true) });
     const comic = comicsById.get(id);
-    if (comic) items.push({ type: 'comic', comic, position: ++position });
+    if (comic) items.push({ type: 'comic', comic, position: ++position, ...doubt(unsure.has(id)) });
   }
-  for (const entry of atEnd) items.push({ type: 'missing', title: entry.title, position: ++position });
+  for (const entry of atEnd) items.push({ type: 'missing', title: entry.title, position: ++position, ...doubt(entry.doubtful === true) });
   return items;
 }
 
@@ -143,7 +145,8 @@ export function findCollection(collections, name) {
 
 /**
  * A collection the assistant proposes, checked against the library.
- * input: { name, order: [{ ref: 'c12' } | { missing: 'Title #1' }], replace?: 'existing name' }
+ * input: { name, order: [{ ref: 'c12', sure? } | { missing: 'Title #1', sure? }], replace?: 'existing name',
+ *   sources?: [{ title, url }] } (sure: false marks an issue whose place the sources did not confirm)
  * Returns { proposal } or { error } (a message the assistant can act on, in Portuguese like its tools).
  */
 export function proposeCollection(input, { byRef, comicsById, collections = [] }) {
@@ -161,8 +164,9 @@ export function proposeCollection(input, { byRef, comicsById, collections = [] }
     const same = (Array.isArray(collections) ? collections : []).find(collection => fold(collection.name) === fold(name));
     if (same) return { error: `Já existe a coleção "${same.name}" (${same.comicIds.length} revistas). Para mudá-la, chame de novo com replace: "${same.name}" e a ordem nova completa; para criar outra, use um nome diferente.` };
   }
-  const comicIds = [], missing = [], unknown = [], repeated = [], seen = new Set();
+  const comicIds = [], missing = [], unknown = [], repeated = [], doubtful = [], seen = new Set();
   let waiting = [];
+  const unsure = item => item && typeof item === 'object' && (item.sure === false || item.sure === 'false');
   for (const item of order) {
     const ref = typeof item === 'string' ? item : item?.ref;
     if (ref) {
@@ -171,16 +175,31 @@ export function proposeCollection(input, { byRef, comicsById, collections = [] }
       if (!id || !comicsById.has(id)) { unknown.push(code); continue; }
       if (seen.has(id)) { repeated.push(code); continue; }
       seen.add(id); comicIds.push(id);
-      for (const title of waiting) missing.push({ title, before: id });
+      if (unsure(item)) doubtful.push(id);
+      for (const entry of waiting) missing.push({ ...entry, before: id });
       waiting = [];
     } else if (typeof item?.missing === 'string' && clean(item.missing, 200)) {
-      if (missing.length + waiting.length < MAX_MISSING) waiting.push(clean(item.missing, 200));
+      if (missing.length + waiting.length < MAX_MISSING) waiting.push({ title: clean(item.missing, 200), ...(unsure(item) ? { doubtful: true } : {}) });
     }
   }
-  for (const title of waiting) missing.push({ title, before: '' });
+  for (const entry of waiting) missing.push({ title: entry.title, before: '', ...(entry.doubtful ? { doubtful: true } : {}) });
+  // Keep the key order of the stored entries (title, before, doubtful).
+  for (let i = 0; i < missing.length; i++) { const { title, before, doubtful: maybe } = missing[i]; missing[i] = { title, before, ...(maybe ? { doubtful: true } : {}) }; }
   if (unknown.length) return { error: `Estes códigos não são de revistas da biblioteca: ${unknown.slice(0, 20).join(', ')}. Use só os códigos [[cN]] que as ferramentas mostram; edições que ele não tem vão como {"missing":"Título #N"}.` };
   if (!comicIds.length) return { error: 'A ordem não tem nenhuma revista da biblioteca. Uma coleção precisa de pelo menos uma.' };
-  return { proposal: { name, comicIds, missing, replaceId: target?.id || '', replaceName: target?.name || '', repeated } };
+  return { proposal: { name, comicIds, missing, replaceId: target?.id || '', replaceName: target?.name || '', repeated, sources: proposalSources(input?.sources), doubtful } };
+}
+/** The pages a reading order was checked in: up to 8 web addresses (http or https). */
+export function proposalSources(value) {
+  const out = [], seen = new Set();
+  for (const entry of Array.isArray(value) ? value : []) {
+    const url = typeof entry === 'string' ? entry.trim() : typeof entry?.url === 'string' ? entry.url.trim() : '';
+    if (!/^https?:\/\/[^\s]+$/i.test(url) || url.length > 500 || seen.has(url)) continue;
+    seen.add(url);
+    out.push({ title: clean(typeof entry === 'object' ? entry.title : '', 160) || url.replace(/^https?:\/\//i, '').slice(0, 160), url });
+    if (out.length >= 8) break;
+  }
+  return out;
 }
 
 /** A proposal kept with the chat (checked again when it comes back from storage). */
@@ -190,8 +209,9 @@ export function cleanProposal(value) {
   const comicIds = Array.isArray(value.comicIds) ? [...new Set(value.comicIds.filter(id => typeof id === 'string' && id && id.length <= 180))].slice(0, MAX_ORDER) : [];
   if (!name || !comicIds.length) return null;
   const missing = (Array.isArray(value.missing) ? value.missing : []).filter(entry => entry && clean(entry.title, 200))
-    .slice(0, MAX_MISSING).map(entry => ({ title: clean(entry.title, 200), before: typeof entry.before === 'string' && entry.before.length <= 180 ? entry.before : '' }));
+    .slice(0, MAX_MISSING).map(entry => ({ title: clean(entry.title, 200), before: typeof entry.before === 'string' && entry.before.length <= 180 ? entry.before : '', ...(entry.doubtful === true ? { doubtful: true } : {}) }));
   const state = ['pending', 'created', 'updated', 'cancelled'].includes(value.state) ? value.state : 'pending';
+  const held = new Set(comicIds), doubtful = [...new Set((Array.isArray(value.doubtful) ? value.doubtful : []).filter(id => held.has(id)))];
   return { name, comicIds, missing, replaceId: typeof value.replaceId === 'string' ? value.replaceId.slice(0, 180) : '', replaceName: clean(value.replaceName, 160),
-    state, collectionId: typeof value.collectionId === 'string' ? value.collectionId.slice(0, 180) : '' };
+    state, collectionId: typeof value.collectionId === 'string' ? value.collectionId.slice(0, 180) : '', sources: proposalSources(value.sources), doubtful };
 }

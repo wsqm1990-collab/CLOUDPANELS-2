@@ -276,9 +276,10 @@ export function collectionTools(index, { collections = () => [], proposals = [] 
         if (!String(input.name || '').trim()) return ['Coleções do usuário:', ...list.map(c => `- ${c.name} — ${c.comicIds.length} revistas${c.ordered ? ', em ordem de leitura própria' : ''}${c.missing?.length ? `, ${c.missing.length} edições faltando` : ''}`)].join('\n');
         const collection = findCollection(list, input.name);
         if (!collection) return `Nenhuma coleção chamada "${input.name}". As coleções são: ${list.map(c => c.name).join('; ')}.`;
-        const items = collectionItems(collection, comicsById);
-        return [`Coleção: ${collection.name} — ${collection.ordered ? 'em ordem de leitura própria' : 'feita à mão, sem ordem própria'}; ${items.length} itens.`,
-          ...items.slice(0, 400).map(item => item.type === 'comic' ? `${item.position}. ${entryLine(item.comic)}` : `${item.position}. (faltando, não está na biblioteca) ${item.title}`)].join('\n');
+        const items = collectionItems(collection, comicsById), unsure = item => item.doubtful ? ' — (a conferir: as fontes não confirmaram)' : '';
+        const sources = collection.ordered && collection.sources?.length ? `Conferida em: ${collection.sources.map(s => `${s.title} (${s.url})`).join('; ')}.` : '';
+        return [`Coleção: ${collection.name} — ${collection.ordered ? 'em ordem de leitura própria' : 'feita à mão, sem ordem própria'}; ${items.length} itens.`, ...(sources ? [sources] : []),
+          ...items.slice(0, 400).map(item => (item.type === 'comic' ? `${item.position}. ${entryLine(item.comic)}` : `${item.position}. (faltando, não está na biblioteca) ${item.title}`) + unsure(item))].join('\n');
       },
     },
     propose_collection: {
@@ -287,7 +288,10 @@ export function collectionTools(index, { collections = () => [], proposals = [] 
           name: { type: 'string', description: 'Nome da coleção.' },
           order: { type: 'array', description: 'A ordem de leitura completa, da primeira à última edição.', items: { type: 'object', properties: {
             ref: { type: 'string', description: 'Código de uma revista da biblioteca, como c12.' },
-            missing: { type: 'string', description: 'Edição que faz parte da ordem mas não está na biblioteca, como "Civil War: Front Line #1".' } } } },
+            missing: { type: 'string', description: 'Edição que faz parte da ordem mas não está na biblioteca, como "Civil War: Front Line #1".' },
+            sure: { type: 'boolean', description: 'false quando as fontes não confirmaram esta edição neste lugar (ou discordam entre si). Deixe de fora quando estiver confirmada.' } } } },
+          sources: { type: 'array', description: 'As páginas da web onde você conferiu a ordem (até 8): título e endereço.', items: { type: 'object', properties: {
+            title: { type: 'string', description: 'Nome do site ou da página, como "Comic Book Herald".' }, url: { type: 'string', description: 'Endereço da página (https://...).' } }, required: ['url'] } },
           replace: { type: 'string', description: 'Só para mudar uma coleção que já existe: o nome dela. A ordem enviada substitui a anterior inteira.' } },
           required: ['name', 'order'] } },
       run(input = {}) {
@@ -296,11 +300,57 @@ export function collectionTools(index, { collections = () => [], proposals = [] 
         const proposal = result.proposal, same = proposals.findIndex(p => p.name.toLowerCase() === proposal.name.toLowerCase() || (proposal.replaceId && p.replaceId === proposal.replaceId));
         if (same >= 0) proposals.splice(same, 1);
         proposals.push(proposal);
-        return `Proposta pronta: "${proposal.name}" com ${proposal.comicIds.length} revistas da biblioteca${proposal.missing.length ? ` e ${proposal.missing.length} edições faltando` : ''}${proposal.replaceName ? `, substituindo a coleção "${proposal.replaceName}"` : ''}${proposal.repeated.length ? `; repetidas ignoradas: ${proposal.repeated.join(', ')}` : ''}. O app mostra um cartão com a ordem inteira e o usuário confirma tocando no botão; nada foi criado ainda. Agora responda curto, sem repetir a lista.`;
+        const unsure = proposal.doubtful.length + proposal.missing.filter(m => m.doubtful).length;
+        return `Proposta pronta: "${proposal.name}" com ${proposal.comicIds.length} revistas da biblioteca${proposal.missing.length ? ` e ${proposal.missing.length} edições faltando` : ''}${proposal.sources.length ? `; conferida em ${proposal.sources.length} ${proposal.sources.length === 1 ? 'fonte' : 'fontes'}` : '; sem fontes informadas'}${unsure ? `; ${unsure} ${unsure === 1 ? 'item marcado' : 'itens marcados'} "a conferir"` : ''}${proposal.replaceName ? `, substituindo a coleção "${proposal.replaceName}"` : ''}${proposal.repeated.length ? `; repetidas ignoradas: ${proposal.repeated.join(', ')}` : ''}. O app mostra um cartão com a ordem inteira e o usuário confirma tocando no botão; nada foi criado ainda. Agora responda curto, sem repetir a lista.`;
       },
     },
   };
 }
+
+/**
+ * The details file inside comics (ComicInfo.xml in CBZ files): series, volume,
+ * number and year as the publisher or a catalogue wrote them. `readDetails(id)`
+ * comes from the app: it opens the comic only to read that file (null when
+ * the format has none to read).
+ */
+export function comicDetailsTools(index, { readDetails } = {}) {
+  const { entries, byRef } = index, comicsById = new Map(entries.map(entry => [entry.id, entry]));
+  const fields = [['Série', 'series'], ['Volume', 'volume'], ['Número', 'issue'], ['Ano', 'year'], ['Editora', 'publisher'], ['Título', 'title']];
+  async function one(ref) {
+    const id = byRef.get(ref), entry = id ? comicsById.get(id) : null;
+    if (!entry) return `${ref}: não é um código de revista da biblioteca.`;
+    try {
+      const found = await readDetails(id);
+      if (!found) return `[[${ref}]] ${entry.name}: este formato não tem ficha legível (só arquivos CBZ têm).`;
+      const parts = fields.filter(([, key]) => found[key]).map(([label, key]) => `${label}: ${String(found[key]).slice(0, 160)}`);
+      return parts.length ? `[[${ref}]] ${entry.name} — ${parts.join('; ')}` : `[[${ref}]] ${entry.name}: o arquivo não tem ficha ComicInfo.`;
+    } catch (error) {
+      if (error?.name === 'AbortError') throw error;
+      return `[[${ref}]] ${entry.name}: não deu para ler agora (${String(error?.message || error).slice(0, 140)}).`;
+    }
+  }
+  return {
+    read_comic_details: {
+      definition: { name: 'read_comic_details', description: 'Lê a ficha (ComicInfo) gravada dentro dos arquivos CBZ da biblioteca: série, volume (ano em que a série começou), número, ano, editora e título, como a editora ou um catalogador gravou. Use quando o nome do arquivo deixar dúvida sobre qual edição é (volume, número, anual, edição .1). Até 10 revistas por vez.',
+        input_schema: { type: 'object', properties: { refs: { type: 'array', items: { type: 'string' }, description: 'Códigos das revistas, como ["c12", "c13"].' } }, required: ['refs'] } },
+      async run(input = {}) {
+        const refs = [...new Set((Array.isArray(input.refs) ? input.refs : [input.refs]).map(ref => String(ref ?? '').replace(/[[\]\s]/g, '')).filter(Boolean))].slice(0, 10);
+        if (!refs.length) return 'Mande os códigos das revistas em refs, como ["c12"].';
+        if (typeof readDetails !== 'function') return 'Não dá para ler a ficha das revistas agora.';
+        const lines = new Array(refs.length); let next = 0;
+        const worker = async () => { while (next < refs.length) { const at = next++; lines[at] = await one(refs[at]); } };
+        await Promise.all([worker(), worker(), worker()]);
+        return lines.join('\n');
+      },
+    },
+  };
+}
+
+/** The reference sites the assistant may read whole pages from (reading orders, issue databases, publishers). */
+export const COMIC_SOURCES = Object.freeze(['cmro.travis-starnes.com', 'comicbookherald.com', 'crushingkrisis.com', 'comicbookreadingorders.com', 'marvelguides.com',
+  'metron.cloud', 'comics.org', 'comicvine.gamespot.com', 'leagueofcomicgeeks.com', 'comicbookroundup.com', 'fandom.com', 'wikipedia.org',
+  'marvel.com', 'dc.com', 'imagecomics.com', 'darkhorse.com', 'idwpublishing.com', 'boom-studios.com', 'dynamite.com',
+  'guiadosquadrinhos.com', 'universohq.com', 'panini.com.br']);
 
 export function systemPrompt(context, language = 'en') {
   const reply = language === 'pt-BR' ? 'português do Brasil' : language === 'es' ? 'espanhol' : 'inglês (English)';
@@ -325,10 +375,18 @@ Coleções:
 - Depois da proposta, responda curto: quantas revistas entraram, quais edições faltam e qualquer dúvida sobre a ordem. Não repita a lista inteira: ela aparece no cartão.
 - Cada coleção tem a sua própria ordem e guarda só revistas da biblioteca; nada muda nas pastas do MEGA nem na ordem da biblioteca.
 
+Ordens de leitura exatas (para coleções e quando ele pedir uma ordem):
+- Nunca monte a ordem só de memória. Pesquise na web e leia a lista inteira com web_fetch em pelo menos duas fontes confiáveis — por exemplo: Complete Marvel Reading Order (cmro.travis-starnes.com), Comic Book Herald, Crushing Krisis (DC), Marvel Guides, o checklist da editora, Metron (metron.cloud) ou Grand Comics Database (comics.org) para conferir edições e datas, as wikis da Fandom; para edições brasileiras, o Guia dos Quadrinhos.
+- Confira cada edição: nome da série, volume (o ano em que a série começou, por exemplo Secret Wars (2015) é diferente de Secret Wars (1984)), número e data de capa. Cuidado com séries de mesmo nome, anuais, edições .1, tie-ins e encadernados que juntam várias edições.
+- Para saber com certeza qual revista da biblioteca é cada edição, use read_comic_details quando o nome do arquivo deixar dúvida.
+- Em propose_collection, mande em sources as páginas onde conferiu (título e endereço). Marque sure: false em cada item que as fontes não confirmaram naquele lugar, ou em que elas discordam; os confirmados ficam sem sure. Ele vê esses itens marcados como "a conferir".
+- Na resposta, diga numa frase quais fontes usou e quais itens ficaram a conferir, e por quê.
+- Se ele já corrigiu uma coleção à mão (veja com my_collections), mantenha as correções dele ao refazê-la, a não ser que ele peça o contrário.
+
 Regras:
 - Quando citar uma revista que está na biblioteca, use exatamente o código dela entre colchetes duplos, por exemplo [[c12]] — o app transforma isso num botão que abre a revista. Não invente códigos: use só os que aparecem no resumo ou nas ferramentas.
 - Não indique sites, links ou formas de baixar quadrinhos. Se ele perguntar onde baixar, diga apenas quais títulos/edições ele precisa (pode citar lojas e serviços oficiais).
-- Se não tiver certeza de uma informação (datas, números de edição, ordem oficial), diga que pode variar. Use a busca na web quando precisar de informações atuais ou específicas.
+- Se não tiver certeza de uma informação (datas, números de edição, ordem oficial), diga que pode variar. Use a busca na web quando precisar de informações atuais ou específicas, e web_fetch para ler a página inteira quando precisar da lista exata.
 
 Resumo da biblioteca e do histórico de leitura:
 ${context}`;
@@ -400,6 +458,20 @@ async function readReply(response, { onText, onSearch, signal, idleMs = 90000 })
 }
 
 const visibleText = blocks => blocks.filter(block => block?.type === 'text').map(block => block.text).join('');
+// The parts sent again in every round (instructions, the conversation so far)
+// are marked for the AI service to keep for a few minutes: read again from
+// there, they cost a tenth. Only the copy sent is marked, never the conversation.
+const CACHE = { type: 'ephemeral' };
+const cachedSystem = system => typeof system === 'string' && system ? [{ type: 'text', text: system, cache_control: CACHE }] : system;
+function cachedTurns(conversation) {
+  const last = conversation.findLastIndex(message => message.role === 'user');
+  if (last < 0) return conversation;
+  const message = conversation[last];
+  const content = typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : message.content.map(block => ({ ...block }));
+  if (!content.length || !content.at(-1)?.type || !['text', 'tool_result'].includes(content.at(-1).type)) return conversation;
+  content[content.length - 1] = { ...content.at(-1), cache_control: CACHE };
+  return conversation.map((entry, at) => at === last ? { ...entry, content } : entry);
+}
 
 /**
  * Ask Claude, streaming the answer. Library tools run on the device; paused
@@ -408,13 +480,16 @@ const visibleText = blocks => blocks.filter(block => block?.type === 'text').map
 export async function askAssistant({ key, messages, system, onText, signal, web = true, model = ASSISTANT_MODEL, tools = {}, fetchImpl = globalThis.fetch?.bind(globalThis) }) {
   const conversation = cleanHistory(messages).map(m => ({ role: m.role, content: m.text }));
   if (!conversation.length) throw Object.assign(new Error('There is no question to send.'), { type: 'empty' });
-  let shown = '', useWeb = web;
+  let shown = '', useWeb = web, useFetch = web;
   // (A collection in reading order can take a few more lookups than a question.)
   for (let round = 0; round < 16; round++) {
     const toolList = Object.values(tools).map(tool => tool.definition);
-    if (useWeb) toolList.push({ type: 'web_search_20250305', name: 'web_search', max_uses: 3 });
+    if (useWeb) toolList.push({ type: 'web_search_20250305', name: 'web_search', max_uses: 5 });
+    // Whole pages, only from comic reference sites (reading orders, issue databases, publishers).
+    // (At most 3 pages of about 15 thousand words-pieces each per round: an exact list without a big bill.)
+    if (useWeb && useFetch) toolList.push({ type: 'web_fetch_20250910', name: 'web_fetch', max_uses: 3, max_content_tokens: 15000, allowed_domains: [...COMIC_SOURCES] });
     // (Room for a long reading order in a proposed collection.)
-    const body = { model, max_tokens: 8192, system, stream: true, messages: conversation, ...(toolList.length ? { tools: toolList } : {}) };
+    const body = { model, max_tokens: 8192, system: cachedSystem(system), stream: true, messages: cachedTurns(conversation), ...(toolList.length ? { tools: toolList } : {}) };
     const response = await fetchImpl('https://api.anthropic.com/v1/messages', {
       method: 'POST', signal, credentials: 'omit', referrerPolicy: 'no-referrer',
       headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
@@ -422,7 +497,9 @@ export async function askAssistant({ key, messages, system, onText, signal, web 
     });
     if (!response.ok) {
       let detail = '', type = ''; try { const json = await response.json(); detail = json?.error?.message || ''; type = json?.error?.type || ''; } catch {}
-      if (useWeb && response.status === 400 && /tool|web_search/i.test(detail)) { useWeb = false; round--; continue; }
+      // A web tool refused (not offered to this account, say): first without
+      // page reading, with the search alone; then without the web at all.
+      if (useWeb && response.status === 400 && /tool|web_search|web[_ ]?fetch/i.test(detail)) { if (useFetch) useFetch = false; else useWeb = false; round--; continue; }
       const error = new Error(detail || `HTTP ${response.status}`); error.status = response.status; error.type = type;
       throw error;
     }

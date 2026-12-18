@@ -188,3 +188,40 @@ test('the next issue can be a CBR or another archive the reader opens (not only 
  assert.equal(nextComicInFolder(catalog,four),null,'a text file is not a comic');
  assert.equal(nextComicInFolder([one,{...two,format:undefined}],one)?.id,'2','the format can come from the name');
 });
+
+import {isReadFolderName,readFolderCandidates,tidyReport,tidyLines} from '../src/app-helpers.js';
+
+test('Organize MEGA: read comics outside the read folder, by folder, whole folders first; nothing else', () => {
+  const mega = (id, path, extra = {}) => ({ id, name: path.split('/').pop(), path, source: 'mega', format: 'cbz', size: 1, metadata: {}, ...extra });
+  const comics = [
+    mega('a1', 'HQs/Marvel/Civil War/Civil War 01.cbz'), mega('a2', 'HQs/Marvel/Civil War/Civil War 02.cbz'), mega('a3', 'HQs/Marvel/Civil War/Civil War 03.cbz'),
+    mega('b1', 'HQs/DC/Crise/Crise 01.cbz'), mega('b2', 'HQs/DC/Crise/Crise 02.cbz'),
+    mega('c1', 'HQs/Lidos/Marvel/Old 01.cbz'), mega('c2', 'HQs/DC/Já lidos/Batman 01.cbz'),
+    mega('d1', 'HQs/Não lidos/Novo 01.cbz'), mega('e1', 'Solta 01.cbz'),
+    { id: 'local1', name: 'Local.cbz', path: '', source: 'local', format: 'cbz', size: 1, metadata: {} },
+  ];
+  const finished = { status: 'finished', page: 9, pageCount: 10 };
+  const progress = { a1: finished, a3: finished, a2: { status: 'reading', page: 2, pageCount: 10 }, b1: finished, b2: finished, c1: finished, c2: finished, d1: finished, e1: finished, local1: finished };
+  const report = tidyReport(comics, progress);
+  assert.deepEqual(report.folders.map(f => [f.path, f.read.length, f.total, f.whole]), [
+    ['HQs / DC / Crise', 2, 2, true], ['', 1, 1, true], ['HQs / Não lidos', 1, 1, true], ['HQs / Marvel / Civil War', 2, 3, false]]);
+  assert.deepEqual(report.folders.at(-1).read.map(c => c.name), ['Civil War 01.cbz', 'Civil War 03.cbz'], 'in name order');
+  assert.equal(report.readCount, 6); assert.equal(report.wholeCount, 3);
+  assert.ok(!report.folders.some(f => /Lidos \/|Já lidos/.test(f.path + ' /')), 'what is already in a read folder is left out');
+  // A chosen read folder: only that one counts as read.
+  const chosen = tidyReport(comics, progress, { readFolder: 'HQs / Lidos' });
+  assert.ok(chosen.folders.some(f => f.path === 'HQs / DC / Já lidos'), 'another folder of read comics is listed when he chose one');
+  assert.ok(!chosen.folders.some(f => f.path.startsWith('HQs / Lidos')));
+  assert.deepEqual(readFolderCandidates(comics), ['HQs / DC / Já lidos', 'HQs / Lidos']);
+  // As lines, for copying or the PDF.
+  const lines = tidyLines(report, { rootName: 'Raiz do MEGA', readOf: '{read} de {total} lidas', whole: 'toda lida' });
+  assert.equal(lines[0], '# HQs / DC / Crise — 2 de 2 lidas (toda lida)');
+  assert.equal(lines[1], '  Crise 01.cbz');
+  assert.ok(lines.includes('# Raiz do MEGA — 1 de 1 lidas (toda lida)'));
+  assert.ok(lines.includes('# HQs / Marvel / Civil War — 2 de 3 lidas'));
+  assert.equal(tidyLines(report, { heading: false })[0].startsWith('#'), false);
+  // Names: read folders, never unread ones.
+  for (const name of ['Lidos', 'Lidas', 'Já lidos', 'HQs Lidas', 'Read', 'Leídos', 'Lidos 2024']) assert.equal(isReadFolderName(name), true, name);
+  for (const name of ['Não lidos', 'To Read', 'Read Later', 'Unread', 'Para ler', 'Liderança', 'Thread', 'Válida']) assert.equal(isReadFolderName(name), false, name);
+  assert.deepEqual(tidyReport([], {}), { folders: [], readCount: 0, wholeCount: 0 });
+});
