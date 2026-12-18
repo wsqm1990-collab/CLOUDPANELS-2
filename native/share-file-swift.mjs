@@ -16,7 +16,7 @@ export function addShareFile(source) {
 const SWIFT = `
 // CloudPanels: lets the web app hand a file to Mail, ready to send, or to the share sheet.
 @MainActor
-final class CloudPanelsShareFile: NSObject, WKScriptMessageHandler, MFMailComposeViewControllerDelegate {
+final class CloudPanelsShareFile: NSObject, WKScriptMessageHandler, @preconcurrency MFMailComposeViewControllerDelegate {
     static let shared = CloudPanelsShareFile()
     private var attached = false
     private var attempts = 0
@@ -121,8 +121,8 @@ final class CloudPanelsShareFile: NSObject, WKScriptMessageHandler, MFMailCompos
     }
 }
 
-// The file for the share sheet, with its subject (for e-mail apps).
-@MainActor
+// The file for the share sheet, with its subject (for e-mail apps). Only
+// constants: the share sheet may ask for them from any thread.
 final class CloudPanelsSharedFile: NSObject, UIActivityItemSource {
     let url: URL
     let subject: String

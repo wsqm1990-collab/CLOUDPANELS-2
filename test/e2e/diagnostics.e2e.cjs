@@ -2,7 +2,7 @@
 // report. The black box keeps a note of what the app is doing (no comic names);
 // an earlier session that ended without going to the background, and a freeze
 // the app comes out of, are recorded; leaving the app or reloading it is not
-// taken for a crash. Email report makes a PDF: given to the iPad app's
+// taken for a crash, nor is the iPad app going to the app switcher. Email report makes a PDF: given to the iPad app's
 // "shareFile" handler (a stand-in here), or else saved as a file. Run after
 // `npm run build`, with dist/ served locally:
 //   (cd dist && python3 -m http.server 8099) &
@@ -63,6 +63,11 @@ const pdfLooksRight = bytes => bytes.subarray(0, 8).toString('latin1') === '%PDF
     check((await note(page))?.alive === false, 'leaving the app marks a clean pause');
     await page.evaluate(() => { delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange')); });
     check((await note(page))?.alive === true, 'coming back marks it alive again');
+    // The iPad app out of the front (the app switcher) while the page is still in view: a clean pause too, kept.
+    await page.evaluate(() => window.dispatchEvent(new Event('cloudpanels-inactive'))); await page.waitForTimeout(4600);
+    check((await note(page))?.alive === false, 'out of the front on the iPad: a clean pause, kept while there');
+    await page.evaluate(() => window.dispatchEvent(new Event('cloudpanels-active')));
+    check((await note(page))?.alive === true, 'back in front: alive again');
     await page.evaluate(() => document.querySelector('#reader-close').click()); await page.waitForTimeout(500);
     // Email report, with no iPad handler: saved as a PDF.
     await page.click('[data-view="settings"]:visible'); await page.waitForTimeout(500);
