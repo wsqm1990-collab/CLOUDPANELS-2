@@ -28,6 +28,8 @@ export class OfflineLibrary {
   get totalBytes() { let sum = 0; for (const row of this.ids.values()) sum += row.size; return sum; }
   onChange(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   _emit(id) { for (const listener of this.listeners) { try { listener(id); } catch {} } }
+  /** Tell the screens a copy changed in some other way (for example, whose it is). */
+  notify(id) { this._emit(id); }
   _tx(mode, action) {
     if (!this.db) return Promise.reject(new Error('Offline storage is unavailable.'));
     return new Promise((resolve, reject) => {
@@ -63,7 +65,9 @@ export class OfflineLibrary {
         for (let start = 0; start < source.size; start += CHUNK) {
           controller.signal.throwIfAborted();
           const end = Math.min(source.size, start + CHUNK);
-          parts.push(await source.read(start, end, { signal: controller.signal }));
+          // (Each piece kept as a small file at once: the whole comic is
+          // then put together without a second copy in memory.)
+          parts.push(new Blob([await source.read(start, end, { signal: controller.signal })]));
           job.loaded = end; this._emit(id);
         }
         controller.signal.throwIfAborted();

@@ -186,7 +186,103 @@ test('the chat keeps the proposed collections with their answer, checked when th
       { role: 'assistant', text: 'Plain answer.' }]);
     const loaded = assistantStore.loadChat();
     assert.deepEqual(loaded[0], { role: 'user', text: 'Make Saga 7' });
-    assert.deepEqual(loaded[1].proposals, [{ name: 'Saga 7', comicIds: ['a', 'b'], missing: [{ title: 'M', before: 'b' }], replaceId: '', replaceName: '', state: 'created', collectionId: 'col-9' }]);
+    assert.deepEqual(loaded[1].proposals, [{ name: 'Saga 7', comicIds: ['a', 'b'], missing: [{ title: 'M', before: 'b' }], replaceId: '', replaceName: '', state: 'created', collectionId: 'col-9', sources: [], doubtful: [] }]);
     assert.deepEqual(loaded[2], { role: 'assistant', text: 'Plain answer.' });
   } finally { globalThis.localStorage = previous; }
+});
+
+import { comicDetailsTools, COMIC_SOURCES } from '../src/assistant.js';
+
+test('a checked reading order: sources and doubtful issues go into the proposal, and the collections show them', () => {
+  const state = bigLibrary(), index = buildLibraryIndex(state, { folderOf });
+  const refOf = id => [...index.byRef].find(([, value]) => value === id)[0];
+  const collections = [], proposals = [], tools = collectionTools(index, { collections: () => collections, proposals });
+  const said = tools.propose_collection.run({ name: 'Saga 7', sources: [{ title: 'Comic Book Herald', url: 'https://www.comicbookherald.com/saga-7' }, { title: 'Metron', url: 'https://metron.cloud/series/saga-7/' }],
+    order: [{ ref: refOf('mega:f7n1') }, { missing: 'Series 7 Annual #1', sure: false }, { ref: refOf('mega:f7n2'), sure: false }] });
+  assert.match(said, /conferida em 2 fontes; 2 itens marcados "a conferir"/);
+  assert.deepEqual(proposals[0].doubtful, ['mega:f7n2']);
+  assert.deepEqual(proposals[0].missing, [{ title: 'Series 7 Annual #1', before: 'mega:f7n2', doubtful: true }]);
+  assert.equal(proposals[0].sources[0].title, 'Comic Book Herald');
+  assert.match(tools.propose_collection.run({ name: 'Saga 8', order: [{ ref: refOf('mega:f7n1') }] }), /sem fontes informadas/, 'it is told when it sent no sources');
+  // Created: the collection shows the AI what is still to check, and where it was checked.
+  collections.push({ id: 'col-7', name: 'Saga 7', ordered: true, comicIds: ['mega:f7n1', 'mega:f7n2'], missing: proposals[0].missing, doubtful: ['mega:f7n2'], sources: proposals[0].sources });
+  const inside = tools.my_collections.run({ name: 'Saga 7' });
+  assert.match(inside, /Conferida em: Comic Book Herald \(https:\/\/www\.comicbookherald\.com\/saga-7\); Metron/);
+  assert.match(inside, /2\. \(faltando, não está na biblioteca\) Series 7 Annual #1 — \(a conferir/);
+  assert.match(inside, /3\. .*— \(a conferir/);
+  assert.doesNotMatch(inside.split('\n').find(line => line.startsWith('1.')), /a conferir/);
+  // The schema asks for them; the instructions say to research and check.
+  const schema = tools.propose_collection.definition.input_schema;
+  assert.equal(schema.properties.order.items.properties.sure.type, 'boolean');
+  assert.equal(schema.properties.sources.items.required.join(), 'url');
+  const prompt = systemPrompt('(resumo)', 'pt-BR');
+  assert.match(prompt, /Nunca monte a ordem só de memória/); assert.match(prompt, /web_fetch/); assert.match(prompt, /sure: false/); assert.match(prompt, /read_comic_details/);
+});
+
+test('the details file inside comics is read for the AI, three at a time, with a clear line for each', async () => {
+  const state = bigLibrary(), index = buildLibraryIndex(state, { folderOf });
+  const refOf = id => [...index.byRef].find(([, value]) => value === id)[0];
+  let running = 0, most = 0; const asked = [];
+  const readDetails = async id => {
+    asked.push(id); running++; most = Math.max(most, running);
+    await new Promise(resolve => setTimeout(resolve, 5)); running--;
+    if (id === 'mega:f7n1') return { series: 'Series 7', volume: '2015', issue: '1', year: '2015', publisher: 'Marvel' };
+    if (id === 'mega:f7n2') return {};
+    if (id === 'mega:f1n1') return null;
+    throw new Error('MEGA desconectado');
+  };
+  const tools = comicDetailsTools(index, { readDetails });
+  const refs = ['mega:f7n1', 'mega:f7n2', 'mega:f1n1', 'mega:f1n2', 'mega:f2n1'].map(refOf);
+  const out = (await tools.read_comic_details.run({ refs: [...refs, 'c999999', `[[${refs[0]}]]`] })).split('\n');
+  assert.equal(out.length, 6, 'one line each, the repeated one once');
+  assert.match(out[0], /Série: Series 7; Volume: 2015; Número: 1; Ano: 2015; Editora: Marvel/);
+  assert.match(out[1], /não tem ficha ComicInfo/); assert.match(out[2], /só arquivos CBZ/);
+  assert.match(out[3], /não deu para ler agora \(MEGA desconectado\)/);
+  assert.match(out[5], /c999999: não é um código/);
+  assert.ok(most <= 3, 'three at a time at most'); assert.equal(asked.length, 5);
+  const many = Array.from({ length: 14 }, (_, i) => 'c' + (i + 1));
+  asked.length = 0; await tools.read_comic_details.run({ refs: many }); assert.equal(asked.length, 10, 'ten per call');
+  assert.match(await tools.read_comic_details.run({}), /Mande os códigos/);
+  assert.match(await comicDetailsTools(index).read_comic_details.run({ refs: [refs[0]] }), /Não dá para ler/);
+});
+
+test('the AI may read whole pages only from comic reference sites, and long research is kept cheap', async () => {
+  const requests = [];
+  const replies = [
+    sse([{ type: 'message_start', message: {} },
+      { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_1', name: 'search_library', input: {} } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"query":"series 7"}' } }, { type: 'content_block_stop', index: 0 },
+      { type: 'message_delta', delta: { stop_reason: 'tool_use' } }]),
+    sse(textTurn('Pronto.')),
+  ];
+  const fetchImpl = async (url, options) => { requests.push(JSON.parse(options.body)); return replies.shift(); };
+  const index = buildLibraryIndex(bigLibrary(), { folderOf });
+  await askAssistant({ key: 'sk-ant-test', system: 'instruções', tools: libraryTools(index), fetchImpl, messages: [{ role: 'user', text: 'Monte a ordem de Saga 7' }] });
+  const pages = requests[0].tools.find(tool => tool.name === 'web_fetch'), search = requests[0].tools.find(tool => tool.name === 'web_search');
+  assert.equal(pages.type, 'web_fetch_20250910'); assert.ok(pages.max_uses <= 5); assert.ok(pages.max_content_tokens <= 25000);
+  assert.deepEqual(pages.allowed_domains, [...COMIC_SOURCES]);
+  for (const site of ['cmro.travis-starnes.com', 'comicbookherald.com', 'metron.cloud', 'comics.org', 'guiadosquadrinhos.com']) assert.ok(COMIC_SOURCES.includes(site), site);
+  assert.equal(search.type, 'web_search_20250305');
+  // The instructions and the newest turn are marked to be kept; only in the copy sent.
+  assert.deepEqual(requests[0].system, [{ type: 'text', text: 'instruções', cache_control: { type: 'ephemeral' } }]);
+  assert.deepEqual(requests[0].messages[0].content, [{ type: 'text', text: 'Monte a ordem de Saga 7', cache_control: { type: 'ephemeral' } }]);
+  assert.equal(requests[1].messages[0].content, 'Monte a ordem de Saga 7', 'the earlier turn goes unmarked the next time');
+  assert.deepEqual(requests[1].messages.at(-1).content.at(-1).cache_control, { type: 'ephemeral' });
+  const marks = JSON.stringify(requests[1]).split('cache_control').length - 1;
+  assert.equal(marks, 2, 'never more than the two marks');
+});
+
+test('an account without page reading goes on with the search alone, then without the web', async () => {
+  const requests = []; let refusals = [/web_fetch is not enabled for this organization/, /tools.0: web_search is not enabled/];
+  const fetchImpl = async (url, options) => {
+    const body = JSON.parse(options.body); requests.push(body);
+    if (refusals.length) { const message = refusals.shift().source.replace(/\\/g, ''); return new Response(JSON.stringify({ error: { type: 'invalid_request_error', message } }), { status: 400 }); }
+    return sse(textTurn('Oi.'));
+  };
+  assert.equal(await askAssistant({ key: 'k', system: 's', fetchImpl, messages: [{ role: 'user', text: 'oi' }] }), 'Oi.');
+  assert.deepEqual(requests.map(body => (body.tools || []).map(tool => tool.name).join()), ['web_search,web_fetch', 'web_search', '']);
+  // Any other refusal of a tool: page reading goes first, the search stays.
+  requests.length = 0; refusals = [/tools.7.allowed_domains: invalid/];
+  assert.equal(await askAssistant({ key: 'k', system: 's', fetchImpl, messages: [{ role: 'user', text: 'oi' }] }), 'Oi.');
+  assert.deepEqual(requests.map(body => (body.tools || []).map(tool => tool.name).join()), ['web_search,web_fetch', 'web_search']);
 });

@@ -178,3 +178,59 @@ export function catalogAnswer(store, question) {
   }
   return {kind: found.length ? 'matches' : 'help', comics: found.slice(0, 8)};
 }
+
+// ---- Organize MEGA ------------------------------------------------------------
+// The comics already read that are still outside the folder of read comics,
+// folder by folder, so he can move them in MEGA himself. Nothing changes MEGA.
+/** A folder named for read comics: "Lidos", "Lidas", "Já lidos", "HQs lidas", "Read", "Leídos"… */
+export const READ_FOLDER_NAME = /(?:^|[\s_\-.()[\]])(?:j[aá][\s_\-]*)?(?:lid[oa]s?|le[ií]d[oa]s?|read)(?:$|[\s_\-.()[\]])/i;
+// (…but not "Não lidos", "To read", "Read later", "No leídos".)
+const NOT_READ_NAME = /(?:^|[\s_\-.()[\]])(?:n[aã]o|not|no|to|un|sin)[\s_\-]*(?:lid[oa]s?|le[ií]d[oa]s?|read)|read[\s_\-]*(?:later|next|list)|para[\s_\-]*ler/i;
+export const isReadFolderName = name => { const text = String(name ?? '').trim(); return READ_FOLDER_NAME.test(text) && !NOT_READ_NAME.test(text); };
+/** The folders (paths joined with ' / ') that look like folders of read comics, from the library's MEGA comics. */
+export function readFolderCandidates(comics) {
+  const found = new Set();
+  for (const comic of comics || []) {
+    if (comic?.source !== 'mega') continue;
+    const parts = comicFolderParts(comic);
+    const at = parts.findIndex(isReadFolderName);
+    if (at >= 0) found.add(parts.slice(0, at + 1).join(' / '));
+  }
+  return [...found].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+}
+/**
+ * The read comics outside the read folders. readFolder '' (automatic): any
+ * folder named like one of read comics; otherwise that folder (and what is in it).
+ * Returns { folders: [{ path, total, read: [comics], whole }], readCount, wholeCount },
+ * whole folders (every comic read) first, then the folders with most read.
+ */
+export function tidyReport(comics, progress = {}, { readFolder = '' } = {}) {
+  const chosen = normalizeFolderPath(String(readFolder || '').split(' / ')), groups = new Map();
+  for (const comic of comics || []) {
+    if (comic?.source !== 'mega') continue;
+    const parts = comicFolderParts(comic);
+    const inRead = chosen.length ? isInsideFolder(comic, chosen) : parts.some(isReadFolderName);
+    if (inRead) continue;
+    const path = parts.join(' / ');
+    let group = groups.get(path);
+    if (!group) groups.set(path, group = { path, total: 0, read: [] });
+    group.total++;
+    if (statusOf(comic, progress) === 'finished') group.read.push(comic);
+  }
+  const byName = (a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, { numeric: true, sensitivity: 'base' });
+  const folders = [...groups.values()].filter(group => group.read.length)
+    .map(group => ({ path: group.path, total: group.total, read: group.read.sort(byName), whole: group.read.length === group.total }))
+    .sort((a, b) => Number(b.whole) - Number(a.whole) || b.read.length - a.read.length || a.path.localeCompare(b.path, undefined, { numeric: true, sensitivity: 'base' }));
+  return { folders, readCount: folders.reduce((sum, folder) => sum + folder.read.length, 0), wholeCount: folders.filter(folder => folder.whole).length };
+}
+/** The same list as plain lines (for copying, or the PDF: "# " lines are headings). */
+export function tidyLines(report, { rootName = 'MEGA', readOf = '{read} of {total} read', whole = 'all read', heading = true } = {}) {
+  const lines = [];
+  for (const folder of report.folders) {
+    const count = readOf.replace('{read}', folder.read.length).replace('{total}', folder.total);
+    lines.push(`${heading ? '# ' : ''}${folder.path || rootName} — ${count}${folder.whole ? ` (${whole})` : ''}`);
+    for (const comic of folder.read) lines.push(`  ${comic.name}`);
+    lines.push('');
+  }
+  return lines;
+}
