@@ -107,16 +107,20 @@ function keepBlackBox(alive){try{localStorage.setItem(BLACK_BOX_KEY,JSON.stringi
   let previous=null;try{previous=JSON.parse(localStorage.getItem(BLACK_BOX_KEY)||'null');}catch{}
   if(previous?.alive===true)diag('ended-unexpectedly','The app ended without going to the background first: it froze and was closed, was closed from the app switcher, or crashed. Its last note is attached.',previous);
   keepBlackBox(true);
-  let last=performance.now(),noted=0;
+  // (paused: the iPad app says it is not in front, as in the app switcher, though the page is still in view.)
+  let last=performance.now(),noted=0,paused=false;
   setInterval(()=>{
     const now=performance.now(),late=now-last-4000;last=now;
-    if(document.visibilityState!=='visible')return;
+    if(document.visibilityState!=='visible'||paused)return;
     if(late>3000&&Date.now()-noted>60000){noted=Date.now();diag('frozen',`The app did not respond (or the system paused it) for at least ${Math.round(late/1000)} seconds.`,{labels:perf.labels(),focus:document.hasFocus?.(),reader:blackBoxReader()});}
     keepBlackBox(true);
   },4000);
-  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')keepBlackBox(false);else{last=performance.now();keepBlackBox(true);}});
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')keepBlackBox(false);else{last=performance.now();if(!paused)keepBlackBox(true);}});
   window.addEventListener('pagehide',()=>keepBlackBox(false));
-  window.addEventListener('pageshow',()=>{last=performance.now();keepBlackBox(true);});
+  window.addEventListener('pageshow',()=>{last=performance.now();if(!paused)keepBlackBox(true);});
+  // The iPad app: out of the front (app switcher, Control Center, a call) and back (see native/app-state-swift.mjs).
+  window.addEventListener('cloudpanels-inactive',()=>{paused=true;keepBlackBox(false);});
+  window.addEventListener('cloudpanels-active',()=>{paused=false;last=performance.now();keepBlackBox(true);});
 })();
 function diagnosticsEntries(){try{const list=JSON.parse(localStorage.getItem(DIAG_KEY)||'[]');return Array.isArray(list)?list:[];}catch{return [];}}
 // Problems recorded (newest first), what read aloud did (newest first) and

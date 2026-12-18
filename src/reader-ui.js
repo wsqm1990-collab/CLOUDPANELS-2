@@ -13,7 +13,7 @@ import { stepReadingPosition, spreadPartners } from './reader-position.js';
 import { PageThumbnails, pageThumbnailComicKey, createThumbnailWorker, shrinkPage, fitInside, cropPage } from './page-thumbnails.js';
 import { toCropped, toWhole } from './page-crop.js';
 import { createKeepAwake } from './keep-awake.js';
-import { createSpeaker, linesForStep, panelsKeyOf, requestPageScript, pageImageForScript, scriptKey, ScriptDisk, sceneForStep, requestTranslations, balloonAt, TRANSLATE_NAMES } from './read-aloud.js';
+import { createSpeaker, linesForStep, panelsKeyOf, requestPageScript, pageImageForScript, scriptKey, ScriptDisk, sceneForStep, requestTranslations, linesAtPoint, worthRetrying, TRANSLATE_NAMES } from './read-aloud.js';
 import { createNaturalVoice, createCast, voicePlan, naturalVoiceSupported, TTS_BYTES, CAST } from './natural-voice.js';
 import { createSoundscape } from './soundscape.js';
 import { createBackgroundListening, backgroundListeningSupported } from './background-audio.js';
@@ -2536,19 +2536,25 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
       let script = known ? await known.catch(() => null) : null;
       if (!script) script = await scriptDisk.get(key).catch(() => null);
       if (Array.isArray(script?.translations?.[target]) && script.translations[target].length === script.lines.length) return script;
-      const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 90000);
-      try {
-        if (script) {
-          const list = await requestTranslations({ key: assistantStore.key, lines: script.lines, language: target, signal: controller.signal });
-          script.translations = { ...(script.translations || {}), [target]: list };
-          void scriptDisk.put(key, script).catch(() => {});
-          return script;
-        }
-        const { image: shot, real } = picture();
-        const fresh = await requestPageScript({ key: assistantStore.key, image: shot, panelCount: real.length, panelsKey: panelsKeyOf(real), direction: rtl() ? 'rtl' : 'ltr', translate: target, characters: cast.known(30), signal: controller.signal });
-        void scriptDisk.put(key, fresh).catch(() => {});
-        return fresh;
-      } finally { clearTimeout(timer); }
+      const shot = script ? null : picture();
+      // The AI busy or briefly out of reach (or an answer it did not finish): once more, a moment later.
+      for (let attempt = 1; ; attempt++) {
+        const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 150000);
+        try {
+          if (script) {
+            const list = await requestTranslations({ key: assistantStore.key, lines: script.lines, language: target, signal: controller.signal });
+            script.translations = { ...(script.translations || {}), [target]: list };
+            void scriptDisk.put(key, script).catch(() => {});
+            return script;
+          }
+          const fresh = await requestPageScript({ key: assistantStore.key, image: shot.image, panelCount: shot.real.length, panelsKey: panelsKeyOf(shot.real), direction: rtl() ? 'rtl' : 'ltr', translate: target, characters: cast.known(30), signal: controller.signal });
+          void scriptDisk.put(key, fresh).catch(() => {});
+          return fresh;
+        } catch (error) {
+          if (attempt >= 2 || !worthRetrying(error)) throw Object.assign(error, { attempts: attempt });
+          await new Promise(resolve => setTimeout(resolve, Math.min(20, Math.max(2, Number(error.retryAfter) || 3)) * 1000));
+        } finally { clearTimeout(timer); }
+      }
     })();
     translation.pages.set(memo, job);
     job.catch(() => { if (translation.pages.get(memo) === job) translation.pages.delete(memo); });
@@ -2564,16 +2570,22 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
     if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) { showTranslation({ note: words.none }); return; }
     const mine = ++translation.token, target = translateTo(), pageId = spreadPages.length > 1 ? spreadPages.join('+') : currentPage;
     const waiting = setTimeout(() => { if (mine === translation.token) showTranslation({ note: words.working }); }, 150);
+    // The page's own balloons are looked for meanwhile: they say exactly which balloon the finger is on.
+    const pageBalloons = shownDrawable ? findBalloonsOn(currentPage, shownDrawable, spreadPages.length > 1 ? { key: enlargeKey() } : {}).catch(() => null) : Promise.resolve(null);
     try {
       const script = await pageTranslations(pageId, target);
       if (mine !== translation.token) return;
-      const found = balloonAt(script, x, y, { aspect: imageHeight && imageWidth ? imageHeight / imageWidth : 1.5 });
-      if (!found) { showTranslation({ note: words.none }); return; }
-      const translated = script.translations?.[target]?.[found.index] || '';
-      showTranslation({ translated: translated || found.line.text, original: found.line.text });
+      const found = await Promise.race([pageBalloons, new Promise(resolve => setTimeout(() => resolve(null), 2500))]);
+      if (mine !== translation.token) return;
+      const hits = linesAtPoint(script, found?.balloons || [], x, y, { aspect: imageHeight && imageWidth ? imageHeight / imageWidth : 1.5 });
+      if (!hits.length) { showTranslation({ note: words.none }); return; }
+      const translated = hits.map(({ line, index }) => script.translations?.[target]?.[index] || line.text).join('\n');
+      showTranslation({ translated, original: hits.map(({ line }) => line.text).join('\n') });
     } catch (error) {
       if (mine !== translation.token) return;
       showTranslation({ note: error?.type === 'no_key' ? words.noKey : words.failed(friendlyError(error, language()) || '') });
+      // Kept in Settings → Diagnostics, to see why.
+      if (error?.type !== 'no_key') try { window.dispatchEvent(new CustomEvent('cloudpanels-error', { detail: { where: 'translate', error, extra: { page: currentPage + 1, spread: spreadPages.length > 1, into: target, status: error?.status || 0, type: error?.type || '', attempts: error?.attempts || 1, cut: Boolean(error?.cut) } } })); } catch { /* Nothing more to do. */ }
     } finally { clearTimeout(waiting); }
   }
   // Long presses on the page belong to the translator (no system menu then).

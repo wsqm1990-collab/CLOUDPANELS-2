@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseScript, linesForStep, pickVoice, utteranceSettings, panelsKeyOf, scriptKey, createSpeaker, requestPageScript, scriptRequestNote, scriptInstructions, requestTranslations, balloonAt } from '../src/read-aloud.js';
+import { parseScript, linesForStep, pickVoice, utteranceSettings, panelsKeyOf, scriptKey, createSpeaker, requestPageScript, scriptRequestNote, scriptInstructions, requestTranslations, balloonAt, linesAtPoint, linesToBalloons, balloonUnder, cheapestMatch, worthRetrying } from '../src/read-aloud.js';
 
 const reply = JSON.stringify({ language: 'pt-BR', lines: [
   { panel: 1, x: .3, y: .1, kind: 'caption', speaker: 'narrator', voice: 'narrator', tone: 'normal', text: 'Mais tarde…' },
@@ -255,7 +255,10 @@ test('the translator: a page read with translations keeps them line by line, for
   assert.equal('translations' in parseScript(answer), false, 'not asked: nothing kept');
   assert.equal('translations' in parseScript(answer, { translate: 'xx' }), false);
   assert.equal(scriptInstructions({ translate: '' }), scriptInstructions(), 'without the translator the request is as before');
-  assert.ok(/translation \(balloons and captions only\): the line in Spanish/.test(scriptInstructions({ translate: 'es' })));
+  const spanish = scriptInstructions({ translate: 'es' }), portuguese = scriptInstructions({ translate: 'pt-BR' });
+  assert.ok(/translation \(balloons and captions only\): the whole line in Spanish, faithful to what it says \(nothing left out, shortened or summarised\)/.test(spanish));
+  assert.ok(/names their editions in Brazilian Portuguese use \(for example Iron Man is Homem de Ferro/.test(portuguese), 'the names Brazilian readers know');
+  assert.ok(!/Homem de Ferro/.test(spanish));
 });
 
 test('the translator: only the words of a page already read are sent, and come back in order', async () => {
@@ -277,4 +280,79 @@ test('the translator finds the balloon held down, or none when the finger is far
   assert.equal(balloonAt(script, .5, .5)?.line.text === 'Boom', false, 'sound effects are not balloons');
   assert.equal(balloonAt(script, .95, .02, { aspect: 1.5 }), null);
   assert.equal(balloonAt({}, .5, .5), null);
+});
+
+test('the translator matches lines to balloons all at once: the cheapest match overall', () => {
+  // Two rows want column 0; the cheapest overall gives row 1 column 0 and row 0 column 1.
+  assert.deepEqual(cheapestMatch([[1, 2], [1, 9]], 50), [1, 0]);
+  assert.deepEqual(cheapestMatch([[1, Infinity], [Infinity, Infinity]], 50), [0, -1], 'never where it may not go');
+  assert.deepEqual(cheapestMatch([[30, 40]], 10), [-1], 'alone is cheaper than a far match');
+  assert.deepEqual(cheapestMatch([[1], [2], [3]], 5), [0, -1, -1], 'more rows than columns');
+  assert.deepEqual(cheapestMatch([[5, 1, 3]], 50), [1], 'more columns than rows');
+  assert.deepEqual(cheapestMatch([], 1), []);
+  // A bigger table: the same as trying every order.
+  const table = [[4, 1, 3, 9], [2, 0, 5, 8], [3, 2, 2, 7], [6, 4, 1, 3]];
+  const best = cheapestMatch(table, 100).reduce((sum, column, row) => sum + table[row][column], 0);
+  const permutations = list => list.length <= 1 ? [list] : list.flatMap((item, at) => permutations([...list.slice(0, at), ...list.slice(at + 1)]).map(rest => [item, ...rest]));
+  assert.equal(best, Math.min(...permutations([0, 1, 2, 3]).map(order => order.reduce((sum, column, row) => sum + table[row][column], 0))));
+});
+
+// A page 1000 x 1500 (aspect 1.5): balloons in fractions of it, letters 2% of the page tall.
+const balloon = (x, y, width, height) => ({ x, y, width, height, letter: .02, text: { x: x + width * .15, y: y + height * .2, width: width * .7, height: height * .6 } });
+test('the translator: the finger on a balloon gives that balloon, even where the AI placed lines a little off', () => {
+  // Two balloons one above the other (as in a narrow panel), and one more lower down.
+  const found = [balloon(.6, .10, .3, .08), balloon(.6, .21, .3, .08), balloon(.1, .5, .3, .1)];
+  // The AI put the upper balloon's line too low: right at the top of the lower balloon.
+  const script = { lines: [
+    { kind: 'speech', x: .75, y: .205, text: 'Replaced by Doombots?' },
+    { kind: 'speech', x: .76, y: .27, text: 'Some secret third option?' },
+    { kind: 'speech', x: .26, y: .53, text: 'It must be magic.' },
+    { kind: 'sfx', x: .5, y: .8, text: 'Boom' },
+  ] };
+  assert.deepEqual(linesToBalloons(script.lines, found), [0, 1, 2, -1], 'each line to its own balloon, all at once');
+  const under = (x, y) => linesAtPoint(script, found, x, y).map(hit => hit.line.text);
+  // The finger on the top of the lower balloon: by the nearest line alone (as before), the balloon above.
+  assert.equal(balloonAt(script, .75, .225).line.text, 'Replaced by Doombots?', 'before: the one above');
+  assert.deepEqual(under(.75, .225), ['Some secret third option?'], 'now: the balloon under the finger');
+  assert.deepEqual(under(.75, .12), ['Replaced by Doombots?']);
+  assert.deepEqual(under(.2, .55), ['It must be magic.']);
+  assert.deepEqual(under(.5, .95), [], 'far from everything');
+  assert.equal(balloonUnder(found, .75, .225), 1); assert.equal(balloonUnder(found, .5, .95), -1);
+  // No balloons found on the page (yet): as before.
+  assert.deepEqual(linesAtPoint(script, [], .75, .225).map(hit => hit.line.text), ['Replaced by Doombots?']);
+});
+
+test('the translator: two balloons found as one give both lines; a balloon not found still gets its line', () => {
+  const found = [balloon(.1, .1, .4, .2), balloon(.6, .6, .3, .1)];
+  const script = { lines: [
+    { kind: 'speech', x: .25, y: .14, text: 'There must be a reason.' },
+    { kind: 'speech', x: .35, y: .25, text: 'It must be magic.' },
+    { kind: 'speech', x: .75, y: .65, text: 'Terrific!' },
+    { kind: 'caption', x: .2, y: .9, text: 'In Blood Hunt #5.' }, // a coloured box the page's look did not find
+    { kind: 'speech', x: .9, y: .3, text: 'Then why not affect us too?' },
+  ] };
+  assert.deepEqual(linesAtPoint(script, found, .3, .2).map(hit => hit.line.text), ['There must be a reason.', 'It must be magic.'], 'in reading order');
+  assert.deepEqual(linesAtPoint(script, found, .22, .88).map(hit => hit.line.text), ['In Blood Hunt #5.'], 'not on a found balloon: the nearest line given to none');
+  assert.deepEqual(linesAtPoint(script, found, .88, .32).map(hit => hit.line.text), ['Then why not affect us too?']);
+  // A found balloon with no line (not lettering after all): nothing, unless a line given to none is right there.
+  const extra = [...found, balloon(.1, .7, .2, .08)];
+  assert.deepEqual(linesAtPoint(script, extra, .2, .74).map(hit => hit.line.text), []);
+  assert.deepEqual(linesAtPoint({ lines: [] }, found, .3, .2), []);
+  assert.deepEqual(linesAtPoint(null, found, .3, .2), []);
+});
+
+test('the translator tries once more only when it is worth it', () => {
+  for (const status of [429, 500, 503, 529]) assert.equal(worthRetrying({ status }), true, String(status));
+  assert.equal(worthRetrying({ type: 'empty_answer' }), true, 'an answer it did not finish');
+  assert.equal(worthRetrying(Object.assign(new TypeError('Load failed'))), true, 'the connection failed');
+  for (const error of [{ status: 401 }, { status: 400 }, { type: 'no_key' }, { name: 'AbortError' }, null]) assert.equal(worthRetrying(error), false, JSON.stringify(error));
+});
+
+test('the page request: room for a dense page, the wait the AI asks for, an answer cut short', async () => {
+  let sent;
+  const busy = async (url, options) => { sent = JSON.parse(options.body); return { ok: false, status: 429, headers: { get: name => name === 'retry-after' ? '7' : null }, json: async () => ({ error: { type: 'rate_limit_error', message: 'Slow down' } }) }; };
+  await assert.rejects(requestPageScript({ key: 'k', image: 'A', fetchImpl: busy }), error => error.status === 429 && error.type === 'rate_limit_error' && error.retryAfter === 7);
+  assert.equal(sent.max_tokens, 8192);
+  const cut = async () => ({ ok: true, json: async () => ({ stop_reason: 'max_tokens', content: [{ type: 'text', text: '{"language":"en","lines":[{"panel":1,"x":0.1' }] }) });
+  await assert.rejects(requestPageScript({ key: 'k', image: 'A', fetchImpl: cut }), error => error.type === 'empty_answer' && error.cut === true);
 });

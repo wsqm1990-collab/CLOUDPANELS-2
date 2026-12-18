@@ -17,6 +17,12 @@ export const SOUNDS = Object.freeze(['explosion', 'punch', 'slash', 'gunshot', '
 const MOOD_SET = new Set(MOODS), AMBIENCE_SET = new Set(AMBIENCES), SOUND_SET = new Set(SOUNDS);
 // Balloon translator (optional): the languages lines can be translated into.
 export const TRANSLATE_NAMES = Object.freeze({ 'pt-BR': 'Brazilian Portuguese', es: 'Spanish', en: 'English' });
+// How a line is translated: all of it (a reader wants to know what it really says),
+// naturally, and with the names readers of that language know.
+function translationRule(into) {
+  const names = into === TRANSLATE_NAMES['pt-BR'] ? ' (for example Iron Man is Homem de Ferro, Doctor Doom is Doutor Destino, Spider-Man is Homem-Aranha)' : '';
+  return `the whole line in ${into}, faithful to what it says (nothing left out, shortened or summarised) and natural, as a published comic in ${into} would say it, keeping the tone (slang stays slang). Well-known characters, teams and places get the names their editions in ${into} use${names}; other names stay as they are.`;
+}
 
 /**
  * What the AI is asked to do with one page. With `describe`, it also writes a
@@ -46,7 +52,7 @@ export function scriptInstructions({ describe = false, translate = '' } = {}) {
     '- intensity: 1 (gentle), 2 or 3 (strongest).',
     `- ambience: the background sound of the place, one of ${AMBIENCES.join(', ')}.`,
     '- panels: only for panels whose mood, intensity or ambience differ from the page, e.g. [{"panel":3,"mood":"action","intensity":3}]; otherwise [].',
-    ...(into ? [`- translation (balloons and captions only): the line in ${into}, natural and short, as a comic in ${into} would say it, keeping names and the tone (slang stays slang).`] : []),
+    ...(into ? [`- translation (balloons and captions only): ${translationRule(into)}`] : []),
     '- Leave out page numbers, credits, logos, signs and background writing that is not dialogue, a caption or a sound effect.',
     describe
       ? '- A page without text still gets mood, intensity and ambience, and its scene lines (and "language":"und" if nothing is written).'
@@ -324,18 +330,31 @@ export async function requestPageScript({ key, image, panelCount = 0, panelsKey 
   const response = await fetchImpl('https://api.anthropic.com/v1/messages', {
     method: 'POST', signal, credentials: 'omit', referrerPolicy: 'no-referrer',
     headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-    body: JSON.stringify({ model, max_tokens: 4096, system: scriptInstructions({ describe, translate }), messages: [{ role: 'user', content: [
+    body: JSON.stringify({ model, max_tokens: 8192, system: scriptInstructions({ describe, translate }), messages: [{ role: 'user', content: [
       { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } },
       { type: 'text', text: scriptRequestNote({ direction, panelCount, characters }) },
     ] }] }),
   });
-  if (!response.ok) {
-    let detail = '', type = ''; try { const json = await response.json(); detail = json?.error?.message || ''; type = json?.error?.type || ''; } catch {}
-    throw Object.assign(new Error(detail || `HTTP ${response.status}`), { status: response.status, type });
-  }
+  if (!response.ok) throw await answerError(response);
   const json = await response.json();
   const reply = (Array.isArray(json?.content) ? json.content : []).filter(block => block?.type === 'text').map(block => block.text).join('');
-  return parseScript(reply, { panelCount, panelsKey, describe, translate });
+  try { return parseScript(reply, { panelCount, panelsKey, describe, translate }); }
+  catch (error) { if (json?.stop_reason === 'max_tokens') error.cut = true; throw error; }
+}
+
+// An AI answer that is an error: its message, kind and, when the AI is busy, how long to wait.
+async function answerError(response) {
+  let detail = '', type = ''; try { const json = await response.json(); detail = json?.error?.message || ''; type = json?.error?.type || ''; } catch {}
+  const wait = Number(response.headers?.get?.('retry-after'));
+  return Object.assign(new Error(detail || `HTTP ${response.status}`), { status: response.status, type, ...(Number.isFinite(wait) && wait >= 0 ? { retryAfter: wait } : {}) });
+}
+
+/** A failure worth one more try a moment later: the AI busy or briefly unreachable, or an answer it did not finish. */
+export function worthRetrying(error) {
+  if (!error || error.name === 'AbortError' || error.type === 'no_key') return false;
+  if ([408, 409, 425, 429, 500, 502, 503, 504, 529].includes(Number(error.status))) return true;
+  if (['overloaded_error', 'rate_limit_error', 'api_error', 'empty_answer'].includes(error.type)) return true;
+  return error.name === 'TypeError' && !error.status; // the connection failed
 }
 
 /**
@@ -355,13 +374,10 @@ export async function requestTranslations({ key, lines = [], language = 'pt-BR',
     body: JSON.stringify({ model, max_tokens: 2048, system: [
       `You translate the balloons of a comic book page into ${into} for a reader who is learning the language of the comic.`,
       `Reply with JSON only (no other text, no code fence): {"translations":["...","..."]}, one translation for each line given, in the same order.`,
-      `Translate naturally, as a comic in ${into} would say it, keeping names, the tone and slang. Explain nothing.`,
+      `Translate each line as ${translationRule(into)} Explain nothing.`,
     ].join('\n'), messages: [{ role: 'user', content: JSON.stringify(wanted.map(({ line }) => ({ speaker: String(line.speaker || ''), text: String(line.text) }))) }] }),
   });
-  if (!response.ok) {
-    let detail = '', type = ''; try { const json = await response.json(); detail = json?.error?.message || ''; type = json?.error?.type || ''; } catch {}
-    throw Object.assign(new Error(detail || `HTTP ${response.status}`), { status: response.status, type });
-  }
+  if (!response.ok) throw await answerError(response);
   const json = await response.json();
   const reply = (Array.isArray(json?.content) ? json.content : []).filter(block => block?.type === 'text').map(block => block.text).join('');
   const start = reply.indexOf('{'), end = reply.lastIndexOf('}');
@@ -370,6 +386,142 @@ export async function requestTranslations({ key, lines = [], language = 'pt-BR',
   if (!Array.isArray(list) || !list.length) throw Object.assign(new Error('The AI did not translate this page.'), { type: 'empty_answer' });
   wanted.forEach(({ index }, at) => { result[index] = String(list[at] ?? '').replace(/\s+/g, ' ').trim().slice(0, 600); });
   return result;
+}
+
+// ---- Which line a finger is on. The AI tells where each line is only roughly
+// (its x and y are estimates); the balloons found on the page itself
+// (balloon-detection.js) have their exact boxes. So the lines are first given to
+// the found balloons, all at once (the cheapest match overall, so two balloons
+// close together are not swapped), and the finger picks a found balloon.
+const readableLine = line => line && line.kind !== 'sfx' && line.kind !== 'scene' && Number.isFinite(line.x) && Number.isFinite(line.y);
+const foundBalloon = balloon => balloon && [balloon.x, balloon.y, balloon.width, balloon.height].every(Number.isFinite) && balloon.width > 0 && balloon.height > 0;
+// A balloon's box, a little larger (about two thirds of a letter around it), in page fractions.
+function paddedBox(balloon, aspect) {
+  const padY = (Number(balloon.letter) > 0 ? balloon.letter : .01) * .7, padX = padY * aspect;
+  return { left: balloon.x - padX, right: balloon.x + balloon.width + padX, top: balloon.y - padY, bottom: balloon.y + balloon.height + padY };
+}
+const lettering = balloon => balloon.text && [balloon.text.x, balloon.text.y, balloon.text.width, balloon.text.height].every(Number.isFinite)
+  ? { x: balloon.text.x + balloon.text.width / 2, y: balloon.text.y + balloon.text.height / 2 } : { x: balloon.x + balloon.width / 2, y: balloon.y + balloon.height / 2 };
+// How far a point is from a balloon (0 inside its box), and from its lettering, in page widths.
+function apart(point, balloon, aspect) {
+  const box = paddedBox(balloon, aspect), centre = lettering(balloon);
+  const dx = Math.max(box.left - point.x, 0, point.x - box.right), dy = Math.max(box.top - point.y, 0, point.y - box.bottom);
+  return { edge: Math.hypot(dx, dy * aspect), centre: Math.hypot(point.x - centre.x, (point.y - centre.y) * aspect) };
+}
+
+/**
+ * The cheapest one-to-one match between rows and columns of a cost table, where
+ * anything may also stay unmatched at `alone` (Hungarian method). Costs of
+ * Infinity are never matched. Returns, for each row, its column or -1.
+ */
+export function cheapestMatch(costs, alone) {
+  const rows = costs.length, columns = rows ? Math.max(0, ...costs.map(row => row.length)) : 0;
+  if (!rows || !columns) return Array(rows).fill(-1);
+  // Square: rows and columns, each with a stand-in "alone" partner; stand-ins pair with each other for free.
+  const size = rows + columns, BIG = 1e9;
+  const cost = (r, c) => {
+    if (r < rows && c < columns) { const value = costs[r][c]; return Number.isFinite(value) ? value : BIG; }
+    if (r < rows) return c - columns === r ? alone : BIG;
+    if (c < columns) return r - rows === c ? alone : BIG;
+    return 0;
+  };
+  const u = new Float64Array(size + 1), v = new Float64Array(size + 1), owner = new Int32Array(size + 1), way = new Int32Array(size + 1);
+  for (let r = 1; r <= size; r++) {
+    owner[0] = r; let column = 0;
+    const least = new Float64Array(size + 1).fill(Infinity), used = new Uint8Array(size + 1);
+    do {
+      used[column] = 1;
+      const row = owner[column]; let delta = Infinity, next = 0;
+      for (let c = 1; c <= size; c++) {
+        if (used[c]) continue;
+        const reduced = cost(row - 1, c - 1) - u[row] - v[c];
+        if (reduced < least[c]) { least[c] = reduced; way[c] = column; }
+        if (least[c] < delta) { delta = least[c]; next = c; }
+      }
+      for (let c = 0; c <= size; c++) { if (used[c]) { u[owner[c]] += delta; v[c] -= delta; } else least[c] -= delta; }
+      column = next;
+    } while (owner[column] !== 0);
+    do { const previous = way[column]; owner[column] = owner[previous]; column = previous; } while (column);
+  }
+  const result = Array(rows).fill(-1);
+  for (let c = 1; c <= columns; c++) {
+    const row = owner[c] - 1;
+    if (row >= 0 && row < rows && Number.isFinite(costs[row][c - 1]) && costs[row][c - 1] < BIG) result[row] = c - 1;
+  }
+  return result;
+}
+
+/**
+ * For each line, the found balloon it belongs to (its index in `balloons`), or
+ * -1. One line per balloon first (the cheapest match overall); then a line left
+ * over whose position falls inside a balloon already given one joins it (two
+ * balloons found as one, or one balloon the AI read as two lines).
+ */
+export function linesToBalloons(lines, balloons, { aspect = 1.5, reach = .12 } = {}) {
+  const list = Array.isArray(lines) ? lines : [], found = Array.isArray(balloons) ? balloons : [];
+  const usable = found.map(foundBalloon);
+  const costs = list.map(line => found.map((balloon, index) => {
+    if (!readableLine(line) || !usable[index]) return Infinity;
+    const { edge, centre } = apart(line, balloon, aspect);
+    return edge > reach ? Infinity : edge + centre * .25;
+  }));
+  const owner = cheapestMatch(costs, reach * .75);
+  list.forEach((line, at) => {
+    if (owner[at] >= 0 || !readableLine(line)) return;
+    let best = -1, nearest = Infinity;
+    found.forEach((balloon, index) => {
+      if (!usable[index]) return;
+      const { edge, centre } = apart(line, balloon, aspect);
+      if (edge === 0 && centre < nearest) { nearest = centre; best = index; }
+    });
+    owner[at] = best;
+  });
+  return owner;
+}
+
+/** The found balloon under a point (within its box and a little around it; the nearest lettering among several), or -1. */
+export function balloonUnder(balloons, x, y, { aspect = 1.5 } = {}) {
+  let best = -1, nearest = Infinity;
+  (Array.isArray(balloons) ? balloons : []).forEach((balloon, index) => {
+    if (!foundBalloon(balloon)) return;
+    const { edge, centre } = apart({ x, y }, balloon, aspect);
+    if (edge === 0 && centre < nearest) { nearest = centre; best = index; }
+  });
+  return best;
+}
+
+/**
+ * The line or lines under a finger, in reading order: those given to the found
+ * balloon under it. Not on a found balloon (one that was not found, such as a
+ * coloured one, or no balloons found at all): the nearest line not given to any
+ * found balloon, else the nearest line, as before.
+ */
+export function linesAtPoint(script, balloons, x, y, { aspect = 1.5, reach = .2 } = {}) {
+  const lines = Array.isArray(script?.lines) ? script.lines : [];
+  const found = (Array.isArray(balloons) ? balloons : []).filter(foundBalloon);
+  if (!found.length) { const one = balloonAt(script, x, y, { aspect, reach }); return one ? [one] : []; }
+  const owner = linesToBalloons(lines, found, { aspect });
+  const nearestOf = (wanted, limit) => {
+    let best = null, nearest = Infinity;
+    lines.forEach((line, index) => {
+      if (!readableLine(line) || !wanted(index)) return;
+      const distance = Math.hypot(line.x - x, (line.y - y) * aspect);
+      if (distance < nearest) { nearest = distance; best = { line, index }; }
+    });
+    return nearest <= limit ? best : null;
+  };
+  const under = balloonUnder(found, x, y, { aspect });
+  if (under >= 0) {
+    const mine = lines.map((line, index) => ({ line, index })).filter(({ index }) => owner[index] === under);
+    if (mine.length) return mine;
+    // A balloon found with no line given to it: a line given to none, if one is right there.
+    const free = nearestOf(index => owner[index] < 0, .08);
+    return free ? [free] : [];
+  }
+  const free = nearestOf(index => owner[index] < 0, reach);
+  if (free) return [free];
+  const any = nearestOf(() => true, .1);
+  return any ? [any] : [];
 }
 
 /** The balloon nearest to a point of the page (fractions), or null if none is close. */
