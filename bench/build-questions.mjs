@@ -131,7 +131,9 @@ const C = [
     note: 'Batman: The Long Halloween #1–13 (1996–97), de Jeph Loeb e Tim Sale; a #9 não está na biblioteca.', sources: ['https://en.wikipedia.org/wiki/Batman:_The_Long_Halloween'] },
   { id: 'C17', question: 'Coleção de Batman: Silêncio (Hush), na ordem.',
     items: ids(range('bat-', 608, 619)), decoys: ['bat-605', 'bat-606', 'bat-607', 'bat-620'],
-    note: 'Batman #608–619 (2002–03), de Jeph Loeb e Jim Lee.', sources: ['https://en.wikipedia.org/wiki/Batman:_Hush'] },
+    // (Added after the runs, for both versions alike: the collected editions include this interlude.)
+    allowed: [{ missing: 'Wizard #0 — Hush Interlude: The Cave (2003)', series: 'wizard', issue: 0 }],
+    note: 'Batman #608–619 (2002–03), de Jeph Loeb e Jim Lee. O interlúdio "The Cave" da Wizard #0 (2003), incluído nos encadernados, também vale.', sources: ['https://en.wikipedia.org/wiki/Batman:_Hush', 'https://www.penguinrandomhouse.com/books/756672/batman-hush-dc-compact-comics-edition-by-jeph-loeb/'] },
   { id: 'C18', question: 'Coleção do Planeta Hulk, só a história principal, na ordem.',
     items: [...ids(range('hulk99-', 92, 95, 3)), { missing: 'Giant-Size Hulk #1', series: 'giant.?size hulk', issue: 1, issueOptional: true, optional: true }, ...ids(range('hulk99-', 96, 105, 3))],
     decoys: [...range('hulk99-', 88, 91, 3), 'hulk99-106', ...range('wwh-', 1, 5)],
@@ -260,7 +262,7 @@ for (const q of all) {
   if (!q.question) problems.push(q.id + ' has no question');
   const used = [...(q.edition ? [...q.edition.targets, ...(q.edition.optional || []), ...q.edition.decoys] : []), ...(q.items || []).filter(i => i.id).map(i => i.id), ...(q.decoys || [])];
   for (const id of used) if (!comicIds.has(id)) problems.push(`${q.id}: ${id} is not in the test library`);
-  const patterns = [...(q.facts || []).flatMap(f => [...(f.any || []), ...(f.all || [])]), ...(q.items || []).flatMap(i => [i.match, i.series, ...(i.alt || [])].filter(Boolean)), ...(q.order || []).flatMap(o => o.any)];
+  const patterns = [...(q.facts || []).flatMap(f => [...(f.any || []), ...(f.all || [])]), ...[...(q.items || []), ...(q.allowed || [])].flatMap(i => [i.match, i.series, ...(i.alt || [])].filter(Boolean)), ...(q.order || []).flatMap(o => o.any)];
   for (const p of patterns) { try { new RegExp(p, 'i'); } catch { problems.push(`${q.id}: bad pattern ${p}`); } }
   if (['fact', 'adaptation', 'other'].includes(q.category) && !(q.facts || []).length) problems.push(q.id + ' has no facts');
 }

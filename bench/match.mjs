@@ -49,8 +49,10 @@ export function scoreCollection(proposal, question) {
     const match = entry.id ? gold.find(g => g.id === entry.id && !used.has(g.index)) : gold.find(g => g.missing && !used.has(g.index) && missingMatches(entry.missing, g));
     if (match) { used.add(match.index); entry.gold = match.index; } else extras.push(entry);
   }
+  // Items the answer key also accepts anywhere (an interlude a collected edition includes): neither right nor wrong.
+  for (const entry of [...extras]) if (entry.missing && (question.allowed || []).some(a => missingMatches(entry.missing, a))) { entry.neutral = true; extras.splice(extras.indexOf(entry), 1); }
   const hits = required.filter(g => used.has(g.index)).length;
-  const counted = sequence.filter(e => e.gold == null || !gold[e.gold].optional).length;
+  const counted = sequence.filter(e => !e.neutral && (e.gold == null || !gold[e.gold].optional)).length;
   const recall = required.length ? hits / required.length : 1;
   const precision = counted ? hits / counted : 0;
   const f1 = recall + precision ? 2 * recall * precision / (recall + precision) : 0;

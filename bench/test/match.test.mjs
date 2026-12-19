@@ -55,3 +55,12 @@ test('the answer key scores 100% on every chronology and fact', () => {
   for (const f of questions.filter(x => x.facts)) for (const fact of f.facts) if (!fact.judge) assert.ok(fact.any || fact.all, f.id);
   assert.equal(factFound(q('A01').facts[0], 'It was Amazing Fantasy #15, August 1962'), true);
 });
+
+test('an item the answer key accepts anywhere is neither right nor wrong', () => {
+  const hush = questions.find(x => x.id === 'C17');
+  const ids = hush.items.map(i => i.id);
+  const s = scoreCollection({ comicIds: ids, missing: [{ title: 'Wizard (1991) #0 – Hush Interlude: The Cave', before: ids[9] }] }, hush);
+  assert.equal(s.f1, 1); assert.equal(s.wrong, 0); assert.equal(s.order, 1);
+  const t = scoreCollection({ comicIds: ids, missing: [{ title: 'Batman #620', before: '' }] }, hush);
+  assert.equal(t.wrong, 1);
+});
