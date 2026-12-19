@@ -172,20 +172,22 @@ test('reading-order collections are kept, backed up, and keep their order and ga
   assert.deepEqual(s.state.collections.find(c => c.id === manual.id).comicIds, ['d2']);
 });
 
-test('a checked reading order keeps its sources and its doubtful issues: proposal, library, backup, a moved file', () => {
+test('a checked reading order keeps its sources; the AI decides every item, and old "to check" marks are never shown', () => {
   const comics = byId([comic('id-a'), comic('id-b'), comic('id-c')]);
   const byRef = new Map([['c1', 'id-a'], ['c2', 'id-b'], ['c3', 'id-c']]);
   const { proposal } = proposeCollection({ name: 'Secret Wars', sources: [{ title: 'Comic Book Herald', url: 'https://www.comicbookherald.com/secret-wars' }, 'https://metron.cloud/series/1/', 'ftp://nope', 'https://metron.cloud/series/1/'],
     order: [{ ref: 'c1' }, { missing: 'Secret Wars #0', sure: false }, { ref: 'c2', sure: false }, { ref: 'c3', sure: true }, { missing: 'Epilogue', sure: false }] }, { byRef, comicsById: comics });
-  assert.deepEqual(proposal.doubtful, ['id-b']);
-  assert.deepEqual(proposal.missing, [{ title: 'Secret Wars #0', before: 'id-b', doubtful: true }, { title: 'Epilogue', before: '', doubtful: true }]);
+  assert.deepEqual(proposal.doubtful, [], 'a "sure" the AI may still send is ignored');
+  assert.deepEqual(proposal.missing, [{ title: 'Secret Wars #0', before: 'id-b' }, { title: 'Epilogue', before: '' }]);
   assert.deepEqual(proposal.sources.map(s => s.url), ['https://www.comicbookherald.com/secret-wars', 'https://metron.cloud/series/1/']);
   assert.equal(proposal.sources[1].title, 'metron.cloud/series/1/', 'an address without a title shows the address');
   const storage = memory(), s = new LibraryStore({ storage });
   s.upsertComics([comic('id-a'), comic('id-b'), comic('id-c')]);
-  const made = s.saveOrderedCollection({ name: proposal.name, comicIds: proposal.comicIds, missing: proposal.missing, sources: proposal.sources, doubtful: [...proposal.doubtful, 'not-here'] });
+  // (As an older version saved it, with items marked "to check": the data is kept, never shown.)
+  const made = s.saveOrderedCollection({ name: proposal.name, comicIds: proposal.comicIds, missing: [{ ...proposal.missing[0], doubtful: true }, proposal.missing[1]], sources: proposal.sources, doubtful: ['id-b', 'not-here'] });
   assert.deepEqual(made.doubtful, ['id-b']); assert.equal(made.sources.length, 2);
   assert.deepEqual(made.missing[0], { title: 'Secret Wars #0', before: 'id-b', doubtful: true });
+  assert.ok(collectionItems(made, comics).every(item => !('doubtful' in item)), 'nothing is shown as doubtful');
   const again = new LibraryStore({ storage }); again.load();
   assert.deepEqual(again.state.collections.find(c => c.id === made.id), made, 'kept on the device');
   const restored = new LibraryStore({ storage: memory() }); restored.importBackup(s.exportBackup());
@@ -210,16 +212,19 @@ test('reading tips for big volumes: proposal, library, a moved file, a backup, a
     { missing: 'Uncanny X-Men #146', note: 'ignored for missing issues' }] }, { byRef, comicsById: comics });
   assert.deepEqual(proposal.notes, {
     'id-a': { text: 'Só os capítulos 8 a 12 (Uncanny X-Men #141 a #145). O resto são outras histórias.', chapter: '8', page: 186 },
-    'id-b': { text: 'Leia inteira.', doubtful: true } }, 'a page must be 1 or more; an empty tip is no tip');
+    'id-b': { text: 'Leia inteira.' } }, 'a page must be 1 or more; an empty tip is no tip; the AI decides the tip (no noteSure)');
   assert.equal(cleanNote({ text: 'x'.repeat(400) }).text.length, 300);
   assert.equal(cleanNote({ text: 'ok', page: 3.5 }).page, undefined);
   const storage = memory(), s = new LibraryStore({ storage });
   s.upsertComics([comic('id-a'), comic('id-b'), comic('id-c')]);
-  const made = s.saveOrderedCollection({ name: proposal.name, comicIds: proposal.comicIds, missing: proposal.missing, notes: { ...proposal.notes, 'not-here': { text: 'x' } } });
-  assert.deepEqual(made.notes, proposal.notes, 'only for comics it holds');
+  // (A tip an older version marked "to check" keeps its data, never shown.)
+  const older = { ...proposal.notes, 'id-b': { text: 'Leia inteira.', doubtful: true } };
+  const made = s.saveOrderedCollection({ name: proposal.name, comicIds: proposal.comicIds, missing: proposal.missing, notes: { ...older, 'not-here': { text: 'x' } } });
+  assert.deepEqual(made.notes, older, 'only for comics it holds');
+  assert.deepEqual(collectionItems(made, comics)[1].note, { text: 'Leia inteira.' }, 'shown without a doubt');
   assert.deepEqual(collectionItems(made, new Map([['id-a', comic('id-a')], ['id-b', comic('id-b')], ['id-c', comic('id-c')]])).map(item => item.note?.page ?? item.note?.text ?? null), [186, 'Leia inteira.', null, null]);
   const restored = new LibraryStore({ storage: memory() }); restored.importBackup(s.exportBackup());
-  assert.deepEqual(restored.state.collections.find(c => c.id === made.id).notes, proposal.notes, 'kept in a backup');
+  assert.deepEqual(restored.state.collections.find(c => c.id === made.id).notes, older, 'kept in a backup');
   // The tip follows a file moved in MEGA.
   s.reconcileLibrary([{ prefix: 'Marvel', comics: [{ ...comic('id-a'), id: 'id-a2', path: 'Marvel/Moved' }, comic('id-b'), comic('id-c')] }]);
   assert.deepEqual(Object.keys(s.state.collections.find(c => c.id === made.id).notes).sort(), ['id-a2', 'id-b']);

@@ -842,15 +842,12 @@ body { -webkit-touch-callout: none; -webkit-text-size-adjust: 100%; }
 .ai-collection-more{margin-top:4px;font-size:12px}
 .ai-collection-actions{margin-top:12px}
 .ai-collection-done{color:var(--lime);font-weight:650;font-size:13px}
-/* An item of a reading order its sources did not confirm ("to check"), and where the order was checked. */
-.doubt-pill{display:inline-flex;align-items:center;width:max-content;max-width:100%;min-height:30px;margin:6px 0 2px;padding:3px 11px;border:1px solid #f2c14e73;border-radius:15px;background:#f2c14e1a;color:#f2c14e;font:inherit;font-size:11.5px;font-weight:700;letter-spacing:.2px;line-height:1.2;cursor:pointer;-webkit-tap-highlight-color:transparent}
-button.doubt-pill:focus-visible{outline:2px solid #f2c14e;outline-offset:2px}
-.ai-collection-list em.doubt-pill{flex:none;min-height:0;margin:0;padding:0 7px;border-radius:9px;font-style:normal;font-size:10.5px;cursor:default}
 /* A complement of the order (prelude, epilogue, tie-in): he chooses whether it goes in. */
 .ai-collection-list em.extra-pill{flex:none;padding:0 7px;border:1px solid #8fb8ff66;border-radius:9px;background:#8fb8ff14;color:#a9c7ff;font-style:normal;font-size:10.5px;font-weight:700;letter-spacing:.2px}
 .ai-collection-card .ai-essentials{display:flex;width:max-content;max-width:100%;min-height:36px;margin:8px 0 0;font-size:13.5px;color:var(--text,#eef2f7)}
 .ai-collection-card .ai-essentials input{width:18px;height:18px;margin:0}
 .ai-collection-card .ai-essentials[hidden]{display:none}
+/* Where a reading order was checked: the pages the AI read. */
 .order-sources{margin:-12px 0 16px;font-size:12px;line-height:1.65;color:var(--muted);overflow-wrap:anywhere}
 .order-sources>span{color:var(--lime);font-weight:650}
 .order-sources a{color:var(--text);text-decoration:underline;text-decoration-color:#a6b3c466;text-underline-offset:2px}
@@ -860,10 +857,8 @@ button.doubt-pill:focus-visible{outline:2px solid #f2c14e;outline-offset:2px}
 .comic-info .reading-tip-label{margin:0;font-size:11px;font-weight:700;letter-spacing:.3px;text-transform:uppercase;color:var(--lime,#c5ef62)}
 .comic-info .reading-tip-text{margin:3px 0 0;font-size:12.5px;line-height:1.45;color:var(--text);overflow-wrap:anywhere}
 .reading-tip .reading-tip-open{display:inline-flex;align-items:center;justify-content:flex-start;text-align:left;min-height:32px;margin-top:4px;padding:2px 0;font-size:12.5px;font-weight:650;color:var(--lime,#c5ef62)}
-.reading-tip .doubt-pill{margin-top:6px}
 .ai-collection-note{grid-column:2;font-size:12px;line-height:1.45;color:var(--muted);overflow-wrap:anywhere}
 .ai-collection-note b{color:var(--lime,#c5ef62);font-weight:650}
-.ai-collection-list .ai-collection-note em.doubt-pill{display:inline-flex;margin-left:6px;vertical-align:1px}
 /* Balloon by balloon, by itself: a thin bar under the balloon empties while it is read. */
 .reader-balloon-zoom-timer{position:absolute;height:4px;border-radius:2px;background:#ffffff2e;overflow:hidden;opacity:0;transition:opacity .3s ease;pointer-events:none}
 .reader-balloon-zoom.is-open .reader-balloon-zoom-timer{opacity:1}

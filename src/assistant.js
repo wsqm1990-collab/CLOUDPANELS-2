@@ -276,11 +276,11 @@ export function collectionTools(index, { collections = () => [], proposals = [] 
         if (!String(input.name || '').trim()) return ['Coleções do usuário:', ...list.map(c => `- ${c.name} — ${c.comicIds.length} revistas${c.ordered ? ', em ordem de leitura própria' : ''}${c.missing?.length ? `, ${c.missing.length} edições faltando` : ''}`)].join('\n');
         const collection = findCollection(list, input.name);
         if (!collection) return `Nenhuma coleção chamada "${input.name}". As coleções são: ${list.map(c => c.name).join('; ')}.`;
-        const items = collectionItems(collection, comicsById), unsure = item => item.doubtful ? ' — (a conferir: as fontes não confirmaram)' : '';
+        const items = collectionItems(collection, comicsById);
         const sources = collection.ordered && collection.sources?.length ? `Conferida em: ${collection.sources.map(s => `${s.title} (${s.url})`).join('; ')}.` : '';
         return [`Coleção: ${collection.name} — ${collection.ordered ? 'em ordem de leitura própria' : 'feita à mão, sem ordem própria'}; ${items.length} itens.`, ...(sources ? [sources] : []),
-          ...items.slice(0, 400).map(item => (item.type === 'comic' ? `${item.position}. ${entryLine(item.comic)}` : `${item.position}. (faltando, não está na biblioteca) ${item.title}`) + unsure(item)
-            + (item.note ? ` — O que ler: ${item.note.text}${item.note.page ? ` (começa na pág. ${item.note.page}${item.note.chapter ? `, capítulo ${item.note.chapter}` : ''})` : ''}${item.note.doubtful ? ' (dica a conferir)' : ''}` : ''))].join('\n');
+          ...items.slice(0, 400).map(item => (item.type === 'comic' ? `${item.position}. ${entryLine(item.comic)}` : `${item.position}. (faltando, não está na biblioteca) ${item.title}`)
+            + (item.note ? ` — O que ler: ${item.note.text}${item.note.page ? ` (começa na pág. ${item.note.page}${item.note.chapter ? `, capítulo ${item.note.chapter}` : ''})` : ''}` : ''))].join('\n');
       },
     },
     propose_collection: {
@@ -290,12 +290,10 @@ export function collectionTools(index, { collections = () => [], proposals = [] 
           order: { type: 'array', description: 'A ordem de leitura completa, da primeira à última edição.', items: { type: 'object', properties: {
             ref: { type: 'string', description: 'Código de uma revista da biblioteca, como c12.' },
             missing: { type: 'string', description: 'Edição que faz parte da ordem mas não está na biblioteca, como "Civil War: Front Line #1".' },
-            sure: { type: 'boolean', description: 'false quando as fontes não confirmaram esta edição neste lugar (ou discordam entre si). Deixe de fora quando estiver confirmada.' },
             kind: { type: 'string', enum: ['essential', 'extra'], description: '"extra" para complementos (prelúdio, epílogo, tie-in, história paralela), que ele pode deixar de fora no cartão. Deixe de fora nos itens da história principal.' },
             note: { type: 'string', description: 'Só para volumes grandes que juntam várias edições (omnibus, TPB, capa dura, encadernado, Deluxe, Absolute, coleção histórica): o que ler dele para esta coleção, em uma ou duas frases curtas. Ex.: "Só os capítulos 8 a 12 (Uncanny X-Men #141 a #145). O resto do volume são outras histórias." ou "Leia inteira: o volume todo é esta história." Revista comum fica sem note.' },
             chapter: { type: 'string', description: 'O capítulo onde começa a parte a ler, como "8" (só com note).' },
-            page: { type: 'integer', description: 'A página onde começa a parte a ler (1 = a primeira). Só quando read_comic_details mostrou onde começam os capítulos desse arquivo; nunca estime.' },
-            noteSure: { type: 'boolean', description: 'false quando você não tem certeza de quais capítulos ler. Deixe de fora quando estiver confirmado.' } } } },
+            page: { type: 'integer', description: 'A página onde começa a parte a ler (1 = a primeira). Só quando read_comic_details mostrou onde começam os capítulos desse arquivo; nunca estime.' } } } },
           sources: { type: 'array', description: 'As páginas da web onde você conferiu a ordem (até 8): título e endereço.', items: { type: 'object', properties: {
             title: { type: 'string', description: 'Nome do site ou da página, como "Comic Book Herald".' }, url: { type: 'string', description: 'Endereço da página (https://...).' } }, required: ['url'] } },
           replace: { type: 'string', description: 'Só para mudar uma coleção que já existe: o nome dela. A ordem enviada substitui a anterior inteira.' } },
@@ -306,9 +304,9 @@ export function collectionTools(index, { collections = () => [], proposals = [] 
         const proposal = result.proposal, same = proposals.findIndex(p => p.name.toLowerCase() === proposal.name.toLowerCase() || (proposal.replaceId && p.replaceId === proposal.replaceId));
         if (same >= 0) proposals.splice(same, 1);
         proposals.push(proposal);
-        const unsure = proposal.doubtful.length + proposal.missing.filter(m => m.doubtful).length, tips = Object.keys(proposal.notes || {}).length;
+        const tips = Object.keys(proposal.notes || {}).length;
         const extras = (proposal.extras || []).length + proposal.missing.filter(m => m.extra).length;
-        return `Proposta pronta: "${proposal.name}" com ${proposal.comicIds.length} revistas da biblioteca${proposal.missing.length ? ` e ${proposal.missing.length} edições faltando` : ''}${proposal.sources.length ? `; conferida em ${proposal.sources.length} ${proposal.sources.length === 1 ? 'fonte' : 'fontes'}` : '; sem fontes informadas'}${unsure ? `; ${unsure} ${unsure === 1 ? 'item marcado' : 'itens marcados'} "a conferir"` : ''}${tips ? `; ${tips} ${tips === 1 ? 'dica' : 'dicas'} do que ler em volumes grandes` : ''}${extras ? `; ${extras} ${extras === 1 ? 'complemento marcado' : 'complementos marcados'} como extra` : ''}${proposal.replaceName ? `, substituindo a coleção "${proposal.replaceName}"` : ''}${proposal.repeated.length ? `; repetidas ignoradas: ${proposal.repeated.join(', ')}` : ''}. O app mostra um cartão com a ordem inteira e o usuário confirma tocando no botão; nada foi criado ainda. Agora responda curto, sem repetir a lista.`;
+        return `Proposta pronta: "${proposal.name}" com ${proposal.comicIds.length} revistas da biblioteca${proposal.missing.length ? ` e ${proposal.missing.length} edições faltando` : ''}${proposal.sources.length ? `; conferida em ${proposal.sources.length} ${proposal.sources.length === 1 ? 'fonte' : 'fontes'}` : '; sem fontes informadas'}${tips ? `; ${tips} ${tips === 1 ? 'dica' : 'dicas'} do que ler em volumes grandes` : ''}${extras ? `; ${extras} ${extras === 1 ? 'complemento marcado' : 'complementos marcados'} como extra` : ''}${proposal.replaceName ? `, substituindo a coleção "${proposal.replaceName}"` : ''}${proposal.repeated.length ? `; repetidas ignoradas: ${proposal.repeated.join(', ')}` : ''}. O app mostra um cartão com a ordem inteira e o usuário confirma tocando no botão; nada foi criado ainda. Agora responda curto, sem repetir a lista.`;
       },
     },
   };
@@ -371,7 +369,7 @@ export function tipsPrompt(language = 'en') {
   return `Você escreve dicas de leitura para uma coleção de quadrinhos que já está pronta, no app CloudPanels. A ordem e os itens da coleção não mudam: você só escreve as dicas.
 
 - Para cada item que for um volume grande que junta várias edições (omnibus, TPB, capa dura, encadernado, Deluxe, Absolute, coleção histórica, ou um arquivo de muitas páginas): descubra quais edições ele junta — pesquise na web e leia a página com web_fetch em fontes confiáveis (Metron, Grand Comics Database, Comic Book Herald, Complete Marvel Reading Order, o site da editora, as wikis da Fandom; para edições brasileiras, o Guia dos Quadrinhos) — e diga em note o que ler dele para esta coleção: só os capítulos ou edições que fazem parte dela (com os números das edições) ou "Leia inteira" quando o volume todo faz parte. Uma ou duas frases curtas.
-- Revista comum (uma edição só) fica sem dica. Não invente: se não tiver certeza de quais capítulos, marque noteSure: false.
+- Revista comum (uma edição só) fica sem dica. Decida você quais capítulos ler, juntando o que já sabe com a pesquisa; nunca invente.
 - Use read_comic_details nos volumes grandes: se ele mostrar onde começam os capítulos, informe chapter e page da parte a ler; senão, não informe page.
 - No fim, chame set_reading_tips uma vez só, com todas as dicas (uma lista vazia se não houver volume grande). Depois, responda só "Pronto."
 - Escreva as dicas em ${LANGUAGE_NAME[language] || 'inglês (English)'}.`;
@@ -397,14 +395,13 @@ export function tipsTools(index, collection, { onTips } = {}) {
           ref: { type: 'string', description: 'Código da revista na coleção, como c12.' },
           note: { type: 'string', description: 'O que ler dele para esta coleção, em uma ou duas frases curtas.' },
           chapter: { type: 'string', description: 'O capítulo onde começa a parte a ler, como "8".' },
-          page: { type: 'integer', description: 'A página onde começa a parte a ler (1 = a primeira). Só quando read_comic_details mostrou onde começam os capítulos; nunca estime.' },
-          noteSure: { type: 'boolean', description: 'false quando não tem certeza de quais capítulos ler.' } }, required: ['ref', 'note'] } } }, required: ['tips'] } },
+          page: { type: 'integer', description: 'A página onde começa a parte a ler (1 = a primeira). Só quando read_comic_details mostrou onde começam os capítulos; nunca estime.' } }, required: ['ref', 'note'] } } }, required: ['tips'] } },
       run(input = {}) {
         const notes = {}, ignored = [];
         for (const tip of Array.isArray(input.tips) ? input.tips.slice(0, 400) : []) {
           const code = String(tip?.ref ?? '').replace(/[[\]\s]/g, ''), id = index.byRef.get(code);
           if (!id || !held.has(id)) { if (code) ignored.push(code); continue; }
-          const note = cleanNote({ text: tip.note, chapter: tip.chapter, page: tip.page, doubtful: tip.noteSure === false || tip.noteSure === 'false' });
+          const note = cleanNote({ text: tip.note, chapter: tip.chapter, page: tip.page });
           if (note) notes[id] = note;
         }
         onTips?.(notes);
@@ -460,10 +457,13 @@ Coleções:
 - Cada coleção tem a sua própria ordem e guarda só revistas da biblioteca; nada muda nas pastas do MEGA nem na ordem da biblioteca.
 
 Precisão — o mais importante:
-- Ele precisa poder confiar em cada resposta sem ter de conferir. Por isso, nunca responda de memória um dado específico: datas, números de edição, a revista e o número de uma estreia ou primeira aparição, criadores (roteiro e arte), editora, título original, quantas edições ou volumes, ordem de lançamento, de que HQ veio um filme ou uma série, e qual arquivo da biblioteca é qual edição. Confirme cada um desses dados com web_search antes de responder; quando o resultado não mostrar o dado com clareza, leia a página com web_fetch.
+- Ele precisa poder confiar em cada resposta sem ter de conferir nada. Use o que você já sabe junto com a pesquisa: antes de afirmar um dado específico — datas, números de edição, a revista e o número de uma estreia ou primeira aparição, criadores (roteiro e arte), editora, título original, quantas edições ou volumes, ordem de lançamento, de que HQ veio um filme ou uma série, e qual arquivo da biblioteca é qual edição —, confirme com web_search; quando o resultado não mostrar o dado com clareza, leia a página com web_fetch.
 - Fontes de referência, por tipo: catálogo mundial de edições, Grand Comics Database (comics.org; as páginas dele costumam recusar a leitura, então use o que a busca mostra dele); EUA, as wikis da Fandom (Marvel Database, DC Database), DC Universe Guide (dcuguide.com), Metron e as editoras; quadrinhos franco-belgas, Bédéthèque (bedetheque.com) e Lambiek; em espanhol e da América Latina, Tebeosfera (tebeosfera.com); mangá, manhwa e manhua, MangaBaka (mangabaka.org); edições de vários países, LastDodo (lastdodo.com); Brasil, Guia dos Quadrinhos e Universo HQ; a Wikipédia de cada idioma como apoio. Comic Vine fica só como referência externa: não leia as páginas dele.
 - Um dado está confirmado quando uma fonte de referência o mostra, ou quando duas fontes independentes concordam. Sites que copiam a mesma base (VerseDB e Comic Vine, por exemplo, usam dados um do outro e do GCD; wikis que repetem a Wikipédia) contam como uma fonte só.
-- Dado confirmado: afirme com convicção, sem "pode variar". Se as fontes discordarem, ou se não conseguir confirmar, diga exatamente o que ficou em aberto e o que cada fonte diz. Nunca invente edições, datas, nomes, ligações, identificadores ou links.
+- Quem decide é você, nunca ele. Junte o que você sabe com o que a pesquisa mostrou e dê a resposta certa, com convicção. Quando as fontes discordarem, decida qual está certa: pese a confiabilidade (o catálogo de edições e a editora valem mais que as wikis, e as wikis mais que lojas e blogs), veja qual dado tem mais evidência e use o seu conhecimento; afirme o escolhido e, se ajudar, diga numa frase por que o outro está errado. Não devolva a dúvida para ele: nada de "pode variar", "não consegui confirmar", "as fontes divergem" ou "confira".
+- Quando ele perguntar se algo está certo, responda logo "Está certo." ou "Está errado: o certo é…", e explique em poucas palavras.
+- Fale como um especialista que conhece o assunto: direto, seguro, com personalidade.
+- Nunca invente edições, datas, nomes, ligações, identificadores ou links. Se algo não existe (uma edição que não saiu, um crédito que ninguém registra), diga isso com a mesma firmeza.
 - Datas: diga se é a data de capa (cover date) ou a de lançamento (on-sale); nas revistas americanas a data de capa costuma vir dois ou três meses depois do lançamento. Quando as duas importarem, dê as duas. Se a fonte não disser qual é, dê a data como ela mostra.
 - Separe obra, versão (uma releitura ou nova versão é outra obra), série (com o ano em que começou: Secret Wars (2015) não é Secret Wars (1984)), edição, história e encadernado (TPB, omnibus, álbum). Nunca junte duas coisas só porque título e número são iguais.
 - Primeira aparição: diferencie a aparição rápida (cameo) da primeira aparição completa e diga as duas quando existirem.
@@ -482,10 +482,10 @@ Ordens de leitura exatas (para coleções e quando ele pedir uma ordem):
 - Antes de propor, confira que cada revista da biblioteca é do volume certo: veja a pasta e, quando houver séries com o mesmo nome, use read_comic_details.
 - Leitura essencial e complementos: a história principal é essencial; prelúdios, epílogos, tie-ins e histórias paralelas são complementos e vão com kind: "extra" (ele escolhe no cartão se quer incluí-los). Se ele pedir só a série ou a história principal, não inclua complementos.
 - Se dois volumes reunirem as mesmas histórias (por exemplo, as edições avulsas e o encadernado que as junta), não indique a mesma história duas vezes: use um deles e diga que o outro também serve.
-- Em propose_collection, mande em sources as páginas onde conferiu (título e endereço). Marque sure: false em cada item que as fontes não confirmaram naquele lugar, ou em que elas discordam; os confirmados ficam sem sure. Ele vê esses itens marcados como "a conferir".
-- Na resposta, diga numa frase quais fontes usou e quais itens ficaram a conferir, e por quê.
+- Em propose_collection, mande em sources as páginas onde conferiu (título e endereço). A posição de cada edição é decisão sua: quando as fontes discordarem, fique com a ordem mais bem fundamentada (a ordem oficial da editora e o CMRO valem mais que os guias, e os guias mais que as wikis), junto com o que você sabe, e siga com ela. Nada fica para ele conferir.
+- Na resposta, diga numa frase quais fontes usou; se precisou decidir entre fontes, diga o que decidiu, com firmeza.
 - Se ele já corrigiu uma coleção à mão (veja com my_collections), mantenha as correções dele ao refazê-la, a não ser que ele peça o contrário.
-- Volumes grandes (omnibus, TPB, capa dura, encadernado, Deluxe, Absolute, coleção histórica, ou um arquivo de muitas páginas): pesquise quais edições o volume junta e, em note, diga o que ler dele para esta coleção — só os capítulos ou edições que fazem parte dela (com os números das edições) ou "Leia inteira" quando o volume todo faz parte. Revista comum fica sem note. Use read_comic_details nesses volumes: se ele mostrar onde começam os capítulos, informe chapter e page da parte a ler; senão, não informe page. Se não tiver certeza de quais capítulos, marque noteSure: false.
+- Volumes grandes (omnibus, TPB, capa dura, encadernado, Deluxe, Absolute, coleção histórica, ou um arquivo de muitas páginas): pesquise quais edições o volume junta e, em note, diga o que ler dele para esta coleção — só os capítulos ou edições que fazem parte dela (com os números das edições) ou "Leia inteira" quando o volume todo faz parte. Revista comum fica sem note. Use read_comic_details nesses volumes: se ele mostrar onde começam os capítulos, informe chapter e page da parte a ler; senão, não informe page. Quais capítulos ler é decisão sua.
 
 Regras:
 - Quando citar uma revista que está na biblioteca, use exatamente o código dela entre colchetes duplos, por exemplo [[c12]] — o app transforma isso num botão que abre a revista. Não invente códigos: use só os que aparecem no resumo ou nas ferramentas.
