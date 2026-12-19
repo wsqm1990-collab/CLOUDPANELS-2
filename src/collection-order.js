@@ -25,13 +25,15 @@ export function collectionItems(collection, comicsById) {
   // (Issues whose place the sources did not confirm carry doubtful: true.)
   const unsure = new Set(Array.isArray(collection?.doubtful) ? collection.doubtful : []), doubt = yes => yes ? { doubtful: true } : {};
   const notes = collection?.notes && typeof collection.notes === 'object' ? collection.notes : {}, tip = id => notes[id]?.text ? { note: notes[id] } : {};
+  // (Complements of a proposed order carry extra: true.)
+  const extras = new Set(Array.isArray(collection?.extras) ? collection.extras : []), extra = yes => yes ? { extra: true } : {};
   const items = []; let position = 0;
   for (const id of ids) {
-    for (const entry of before.get(id) || []) items.push({ type: 'missing', title: entry.title, position: ++position, ...doubt(entry.doubtful === true) });
+    for (const entry of before.get(id) || []) items.push({ type: 'missing', title: entry.title, position: ++position, ...doubt(entry.doubtful === true), ...extra(entry.extra === true) });
     const comic = comicsById.get(id);
-    if (comic) items.push({ type: 'comic', comic, position: ++position, ...doubt(unsure.has(id)), ...tip(id) });
+    if (comic) items.push({ type: 'comic', comic, position: ++position, ...doubt(unsure.has(id)), ...tip(id), ...extra(extras.has(id)) });
   }
-  for (const entry of atEnd) items.push({ type: 'missing', title: entry.title, position: ++position, ...doubt(entry.doubtful === true) });
+  for (const entry of atEnd) items.push({ type: 'missing', title: entry.title, position: ++position, ...doubt(entry.doubtful === true), ...extra(entry.extra === true) });
   return items;
 }
 

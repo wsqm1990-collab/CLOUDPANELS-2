@@ -663,7 +663,9 @@ export function listen({ onText, onEnd, language = 'pt-BR' }) {
 export function speak(text, language = 'pt-BR') {
   if (typeof speechSynthesis === 'undefined') return;
   speechSynthesis.cancel();
-  const clean = text.replace(/\[\[c\d+\]\]/g, '').replace(/[*_#>`]/g, '').replace(/\n{2,}/g, '. ').slice(0, 3000);
+  // (Not the line of sources nor web addresses: only what is worth hearing.)
+  const clean = text.replace(/^\s*(?:Sources|Fontes|Fuentes):.*$/gim, '').replace(/\[([^\[\]]*)\]\(https?:\/\/[^)]*\)/g, '$1').replace(/https?:\/\/\S+/g, '')
+    .replace(/\[\[c\d+\]\]/g, '').replace(/[*_#>`]/g, '').replace(/\n{2,}/g, '. ').slice(0, 3000);
   const utterance = new SpeechSynthesisUtterance(clean); utterance.lang = language; utterance.rate = 1.03;
   const voice = speechSynthesis.getVoices().find(v => v.lang?.toLowerCase().startsWith(language.toLowerCase().slice(0, 2)));
   if (voice) utterance.voice = voice;
