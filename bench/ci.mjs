@@ -4,7 +4,7 @@
 //   {"mode": "grade", "runs": {"before": "<run id>", "after": "<run id>"}}
 // In grade mode the results of the earlier runs are downloaded from their
 // workflow runs (artifacts) before grading.
-import { readFileSync, appendFileSync, existsSync, mkdirSync, readdirSync, copyFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
@@ -38,13 +38,31 @@ if (job.mode === 'run') {
   summary(`Run **${job.label}** (version ${out.version}): ${out.results.filter(r => r.answer).length} answered, US$ ${out.totalCost.toFixed(2)}.`);
   printData(`results/${job.label}.json`);
 } else if (job.mode === 'grade') {
-  for (const [label, id] of Object.entries(job.runs || {})) {
+  // A version's results may come from more than one run of the same code (a run
+  // stopped part-way and the rest run later): {"after": [{"run": id, "file": "after.json"}, ...]}.
+  const find = (d, name) => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = `${d}/${e.name}`; if (e.isDirectory()) { const f = find(p, name); if (f) return f; } else if (e.name === name) return p; } return null; };
+  for (const [label, spec] of Object.entries(job.runs || {})) {
     if (existsSync(here + `results/${label}.json`)) continue;
-    const dir = `${here}results/download-${label}`;
-    run('gh', ['run', 'download', String(id), '-R', process.env.GITHUB_REPOSITORY, '-D', dir]);
-    const file = (function find(d) { for (const e of readdirSync(d, { withFileTypes: true })) { const p = `${d}/${e.name}`; if (e.isDirectory()) { const f = find(p); if (f) return f; } else if (e.name === `${label}.json`) return p; } return null; })(dir);
-    if (!file) throw new Error(`No ${label}.json in run ${id}`);
-    copyFileSync(file, here + `results/${label}.json`);
+    const parts = Array.isArray(spec) ? spec : [{ run: spec, file: `${label}.json` }];
+    let merged = null;
+    for (const [at, part] of parts.entries()) {
+      const dir = `${here}results/download-${label}-${at}`;
+      run('gh', ['run', 'download', String(part.run), '-R', process.env.GITHUB_REPOSITORY, '-D', dir]);
+      const file = find(dir, part.file);
+      if (!file) throw new Error(`No ${part.file} in run ${part.run}`);
+      const data = JSON.parse(readFileSync(file, 'utf8'));
+      if (!merged) { merged = { ...data, label, parts: [] }; merged.results = []; }
+      merged.parts.push({ run: part.run, file: part.file, startedAt: data.startedAt, totalCost: data.totalCost });
+      for (const result of data.results) {
+        const at = merged.results.findIndex(r => r.id === result.id);
+        if (at < 0) merged.results.push(result);
+        else if (!merged.results[at].answer && result.answer) merged.results[at] = result;
+      }
+    }
+    merged.totalCost = merged.parts.reduce((sum, p) => sum + p.totalCost, 0);
+    merged.results.sort((a, b) => a.id.localeCompare(b.id));
+    console.log(`${label}: ${merged.results.filter(r => r.answer).length} answered from ${parts.length} run(s).`);
+    writeFileSync(here + `results/${label}.json`, JSON.stringify(merged, null, 1));
   }
   run('node', ['bench/grade.mjs', '--labels', Object.keys(job.runs).join(',')]);
   summary(readFileSync(here + 'results/report.md', 'utf8'));
