@@ -31,7 +31,10 @@ const textTurn = text => sse([{ type: 'message_start', message: {} },
   { type: 'message_delta', delta: { stop_reason: 'end_turn' } }, { type: 'message_stop' }]);
 
 (async () => {
-  const book = comicFile({ pages: 3, info: { Series: 'Secret Wars', Volume: '2015', Number: '1', Year: '2015', Publisher: 'Marvel' } });
+  // A big volume: one folder per chapter inside the file, and chapter bookmarks
+  // in its details file (they come first: their names are the ones the AI sees).
+  const book = comicFile({ info: { Series: 'Secret Wars', Volume: '2015', Number: '1', Year: '2015', Publisher: 'Marvel' },
+    chapters: [['Secret Wars 001', 4], ['Secret Wars 002', 4], ['Secret Wars 003', 4]], bookmarks: [[0, 'Secret Wars #1'], [4, 'Secret Wars #2'], [8, 'Secret Wars #3']] });
   library.comics.forEach(c => { c.size = book.length; });
   const browser = await chromium.launch();
   try {
@@ -45,7 +48,8 @@ const textTurn = text => sse([{ type: 'message_start', message: {} },
       () => toolTurn('toolu_1', 'read_comic_details', { refs: ['c1'] }),
       () => toolTurn('toolu_2', 'propose_collection', { name: 'Secret Wars (2015)',
         sources: [{ title: 'Comic Book Herald', url: 'https://www.comicbookherald.com/secret-wars-reading-order/' }, { title: 'Metron', url: 'https://metron.cloud/series/secret-wars-2015/' }],
-        order: [{ ref: 'c1' }, { missing: 'Secret Wars #0 (FCBD)', sure: false }, { ref: 'c2', sure: false }, { ref: 'c3' }] }),
+        order: [{ ref: 'c1', note: 'Só os capítulos 2 e 3 (Secret Wars #2 e #3).', chapter: '2', page: 5, noteSure: false }, { missing: 'Secret Wars #0 (FCBD)', sure: false },
+          { ref: 'c2', sure: false }, { ref: 'c3', note: 'Leia inteira.' }] }),
       () => textTurn('I checked it in Comic Book Herald and Metron. Two items are marked to check: the FCBD prologue and #2.'),
     ];
     await context.route('https://api.anthropic.com/**', route => {
@@ -71,9 +75,10 @@ const textTurn = text => sse([{ type: 'message_start', message: {} },
     check(Array.isArray(first.system) && first.system[0]?.cache_control?.type === 'ephemeral', 'the instructions are kept by the service between rounds (cheaper research)');
     check(/Nunca monte a ordem só de memória/.test(first.system?.[0]?.text || '') && /sure: false/.test(first.system?.[0]?.text || ''), 'the instructions ask for research in two sources and marks for doubts');
     const detailsResult = (requests[1]?.messages || []).at(-1)?.content?.[0];
-    check(detailsResult?.type === 'tool_result' && /Série: Secret Wars; Volume: 2015; Número: 1; Ano: 2015; Editora: Marvel/.test(detailsResult.content || ''), 'the details file inside the comic was read for the AI', detailsResult?.content);
+    check(detailsResult?.type === 'tool_result' && /Série: Secret Wars; Volume: 2015; Número: 1; Ano: 2015; Editora: Marvel; Páginas: 12/.test(detailsResult.content || ''), 'the details file inside the comic was read for the AI', detailsResult?.content);
+    check(/Capítulos \(página onde começa\): 1\) pág\. 1 — Secret Wars #1; 2\) pág\. 5 — Secret Wars #2; 3\) pág\. 9 — Secret Wars #3/.test(detailsResult?.content || ''), 'the AI is told where each chapter of the volume starts (from the details file\'s bookmarks)', detailsResult?.content);
     const proposed = (requests[2]?.messages || []).at(-1)?.content?.[0]?.content || '';
-    check(/conferida em 2 fontes; 2 itens marcados "a conferir"/.test(proposed), 'the AI is told the sources and doubts went into the proposal', proposed);
+    check(/conferida em 2 fontes; 2 itens marcados "a conferir"; 2 dicas do que ler em volumes grandes/.test(proposed), 'the AI is told the sources, doubts and reading tips went into the proposal', proposed);
 
     // The card.
     const card = page.locator('[data-collection-proposal]').first();
@@ -83,6 +88,8 @@ const textTurn = text => sse([{ type: 'message_start', message: {} },
     check(await card.locator('a[href="https://metron.cloud/series/secret-wars-2015/"][target="_blank"]').count() === 1, 'each source opens in the browser');
     await card.locator('text=See the whole order').click().catch(() => {});
     check(await card.locator('li[data-doubtful] .doubt-pill').count() === 2, 'the two doubtful items carry the mark', await card.innerText().catch(() => ''));
+    const cardTips = await card.locator('[data-reading-tip]').allInnerTexts();
+    check(cardTips.length === 2 && /What to read: Só os capítulos 2 e 3 \(Secret Wars #2 e #3\)\. \(chapter 2 · p\. 5\)/.test(cardTips[0]) && /Leia inteira/.test(cardTips[1]), 'the card shows what to read in the big volumes', JSON.stringify(cardTips));
 
     // Created: the collection screen.
     await card.locator('[data-collection-confirm]').click();
@@ -92,20 +99,35 @@ const textTurn = text => sse([{ type: 'message_start', message: {} },
     const screen = await page.locator('#main').innerText();
     check(/Checked in:/.test(screen) && /Comic Book Herald/.test(screen) && /Metron/.test(screen), 'the collection says where it was checked', screen.slice(0, 300));
     check(/2 to check/.test(screen), 'the heading counts the items to check');
-    check(await page.locator('.order-grid [data-to-check]').count() === 2, 'the doubtful comic and the doubtful missing issue are marked');
+    check(await page.locator('.order-grid [data-to-check]').count() === 3, 'the doubtful comic, the doubtful missing issue and the doubtful tip are marked');
+    const tips = await page.locator('.order-grid [data-reading-tip]').allInnerTexts();
+    check(tips.length === 2 && /^What to read\s+Só os capítulos 2 e 3/i.test(tips[0]) && /Open at chapter 2 · p\. 5/.test(tips[0]) && /Leia inteira/.test(tips[1]) && !/Open at/.test(tips[1]),
+      'the collection shows the tips under the big volumes, with a button only where the file says where chapters start', JSON.stringify(tips));
     // He checks #2 himself.
     await page.locator('.order-grid .comic-card', { hasText: 'Secret Wars 002' }).locator('[data-to-check]').click();
     await page.waitForSelector('[data-confirm-checked]');
     const why = await page.locator('#modal-content').innerText();
     check(/did not confirm this item/.test(why), 'tapping the mark says why it is there', why);
     await page.click('[data-confirm-checked]'); await page.waitForTimeout(600);
-    check(await page.locator('.order-grid [data-to-check]').count() === 1, 'marked as checked: its mark goes, the other stays');
+    check(await page.locator('.order-grid [data-to-check]').count() === 2, 'marked as checked: its mark goes, the others stay');
     check(/1 to check/.test(await page.locator('#main').innerText()), 'the count follows');
+    // The tip: checked by him too.
+    await page.locator('.order-grid [data-reading-tip] [data-to-check]').click(); await page.waitForSelector('[data-confirm-checked]');
+    check(/not sure which chapters/.test(await page.locator('#modal-content').innerText()), 'a doubtful tip says why');
+    await page.click('[data-confirm-checked]'); await page.waitForTimeout(500);
+    check(await page.locator('.order-grid [data-to-check]').count() === 1, 'the tip is checked; the missing issue stays to check');
+    // Open at the chapter: the reader starts on page 5.
+    await page.locator('[data-tip-open="5"]').click();
+    await page.waitForFunction(() => document.querySelector('#reader')?.open && document.querySelector('#reader-image')?.naturalWidth > 0, null, { timeout: 15000 });
+    const at = await page.locator('#reader-page-input').inputValue().catch(() => '');
+    check(at === '5', 'the button opens the volume right at the chapter', at);
+    await page.evaluate(() => document.querySelector('#reader-close').click()); await page.waitForFunction(() => !document.querySelector('#reader')?.open);
+    await page.waitForTimeout(400);
     // Kept after a reload.
     await page.reload(); await page.waitForSelector('[data-view="collections"]:visible'); await page.waitForTimeout(600);
     await page.click('[data-view="collections"]:visible'); await page.waitForTimeout(400);
     await page.click('.collection-card[aria-label="Secret Wars (2015)"]'); await page.waitForTimeout(600);
-    check(await page.locator('.order-grid [data-to-check]').count() === 1 && /Checked in:/.test(await page.locator('#main').innerText()), 'the sources and the checks are kept');
+    check(await page.locator('.order-grid [data-to-check]').count() === 1 && /Checked in:/.test(await page.locator('#main').innerText()) && await page.locator('.order-grid [data-reading-tip]').count() === 2, 'the sources, the checks and the tips are kept');
     // Small screen: nothing wider than the phone.
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     check(overflow <= 1, 'nothing spills sideways on a small phone', overflow);

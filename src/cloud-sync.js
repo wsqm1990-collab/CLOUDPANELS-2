@@ -8,6 +8,7 @@
 // The project's address and its publishable key are public by design: the
 // table only lets each signed-in user read and write their own row (see the
 // SQL in the release notes), and new sign-ups are turned off in the project.
+import { cleanNote } from './collection-order.js';
 export const SYNC_URL = 'https://vtjjibsllcwfamixdfnk.supabase.co';
 export const SYNC_KEY = 'sb_publishable_RdM8yKZDH2syfddg2rTrVA_2WkaIRVy';
 const SESSION_KEY = 'cloudpanels-cloud-sync-v1';
@@ -167,7 +168,8 @@ function cleanDocument(value) {
 // size }] (in order), ordered, missing: [{ title, at, doubtful? }] (at: the
 // place in `comics` it comes before, -1 at the end), sources?: [{ title, url }]
 // (where a reading order was checked), doubtful?: [places in `comics` not
-// confirmed there], createdAt, updatedAt } or
+// confirmed there], notes?: [{ at, text, chapter?, page?, doubtful? }] (what to
+// read in a big volume, at its place in `comics`), createdAt, updatedAt } or
 // { deleted: true, updatedAt } } }. The newest version of each one wins. A
 // collection missing from the document is not deleted (an older version of
 // the app leaves them out): only a deletion says so.
@@ -189,7 +191,12 @@ function cleanCollections(value) {
     const missing = (Array.isArray(entry.missing) ? entry.missing : []).filter(m => m && typeof m.title === 'string' && m.title.trim()).slice(0, 300)
       .map(m => ({ title: m.title.slice(0, 200), at: Number.isInteger(m.at) && m.at >= 0 && m.at < comics.length ? m.at : -1, ...(m.doubtful === true ? { doubtful: true } : {}) }));
     const sources = cleanSources(entry.sources), doubtful = [...new Set((Array.isArray(entry.doubtful) ? entry.doubtful : []).filter(at => Number.isInteger(at) && at >= 0 && at < comics.length))];
-    out[id] = { name, comics, ordered: entry.ordered === true, missing, ...(sources.length ? { sources } : {}), ...(doubtful.length ? { doubtful } : {}), createdAt: isTime(entry.createdAt) ? entry.createdAt : entry.updatedAt, updatedAt: entry.updatedAt };
+    const placed = new Set(), notes = [];
+    for (const note of Array.isArray(entry.notes) ? entry.notes.slice(0, 600) : []) {
+      const at = note?.at, clean = Number.isInteger(at) && at >= 0 && at < comics.length && !placed.has(at) ? cleanNote(note) : null;
+      if (clean) { placed.add(at); notes.push({ at, ...clean }); }
+    }
+    out[id] = { name, comics, ordered: entry.ordered === true, missing, ...(sources.length ? { sources } : {}), ...(doubtful.length ? { doubtful } : {}), ...(notes.length ? { notes } : {}), createdAt: isTime(entry.createdAt) ? entry.createdAt : entry.updatedAt, updatedAt: entry.updatedAt };
   }
   return out;
 }
@@ -210,9 +217,13 @@ function localCollection(id, entry, index) {
   if (entry.ordered && entry.sources?.length) value.sources = entry.sources;
   const doubtful = entry.ordered ? [...new Set((entry.doubtful || []).map(at => found[at]).filter(Boolean))] : [];
   if (doubtful.length) value.doubtful = doubtful;
+  const notes = {};
+  if (entry.ordered) for (const { at, ...note } of entry.notes || []) if (found[at] && !notes[found[at]]) notes[found[at]] = note;
+  if (Object.keys(notes).length) value.notes = notes;
   return value;
 }
-const checks = c => c.ordered ? [c.missing || [], c.sources || [], c.doubtful || []] : [];
+const sortedNotes = notes => Object.keys(notes || {}).sort().map(id => [id, notes[id]]);
+const checks = c => c.ordered ? [c.missing || [], c.sources || [], c.doubtful || [], sortedNotes(c.notes)] : [];
 const sameCollection = (a, b) => JSON.stringify([a.name, a.comicIds, Boolean(a.ordered), checks(a)]) === JSON.stringify([b.name, b.comicIds, Boolean(b.ordered), checks(b)]);
 
 /** Collections from other devices to take: [{ type: 'put', value } | { type: 'delete', id, at }]. */
@@ -250,6 +261,8 @@ function mergeCollections(state, document) {
     const sources = collection.ordered ? cleanSources(collection.sources) : [], doubtful = collection.ordered ? (collection.doubtful || []).filter(id => place.has(id)).map(id => place.get(id)) : [];
     if (sources.length) shared[collection.id].sources = sources;
     if (doubtful.length) shared[collection.id].doubtful = doubtful;
+    const notes = collection.ordered ? Object.entries(collection.notes || {}).filter(([id]) => place.has(id)).map(([id, note]) => ({ at: place.get(id), ...cleanNote(note) })).filter(note => note.text).sort((a, b) => a.at - b.at) : [];
+    if (notes.length) shared[collection.id].notes = notes;
     changed++;
   }
   for (const gone of state?.deletedCollections || []) {

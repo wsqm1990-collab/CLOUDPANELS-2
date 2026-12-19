@@ -24,11 +24,12 @@ export function collectionItems(collection, comicsById) {
   }
   // (Issues whose place the sources did not confirm carry doubtful: true.)
   const unsure = new Set(Array.isArray(collection?.doubtful) ? collection.doubtful : []), doubt = yes => yes ? { doubtful: true } : {};
+  const notes = collection?.notes && typeof collection.notes === 'object' ? collection.notes : {}, tip = id => notes[id]?.text ? { note: notes[id] } : {};
   const items = []; let position = 0;
   for (const id of ids) {
     for (const entry of before.get(id) || []) items.push({ type: 'missing', title: entry.title, position: ++position, ...doubt(entry.doubtful === true) });
     const comic = comicsById.get(id);
-    if (comic) items.push({ type: 'comic', comic, position: ++position, ...doubt(unsure.has(id)) });
+    if (comic) items.push({ type: 'comic', comic, position: ++position, ...doubt(unsure.has(id)), ...tip(id) });
   }
   for (const entry of atEnd) items.push({ type: 'missing', title: entry.title, position: ++position, ...doubt(entry.doubtful === true) });
   return items;
@@ -143,10 +144,35 @@ export function findCollection(collections, name) {
   return partial.length === 1 ? partial[0] : null;
 }
 
+// ---- Reading tips ("what to read") -----------------------------------------
+// Under a big volume of a reading order (an omnibus, a TPB, a hardcover):
+// which chapters or issues of it belong to this order, or to read all of it.
+// { text, chapter?, page? (where it starts, 1 = the first page, only when the
+// file itself says where its chapters start), doubtful? (not confirmed) }.
+export const MAX_NOTE = 300;
+export function cleanNote(value) {
+  if (!value || typeof value !== 'object') return null;
+  const text = clean(value.text, MAX_NOTE);
+  if (!text) return null;
+  const note = { text }, chapter = clean(value.chapter, 40), page = Number(value.page);
+  if (chapter) note.chapter = chapter;
+  if (Number.isInteger(page) && page >= 1 && page <= 100000) note.page = page;
+  if (value.doubtful === true) note.doubtful = true;
+  return note;
+}
+/** A collection's tips, only for comics it holds ({ [comicId]: note }). */
+export function cleanNotes(value, comicIds = []) {
+  const held = new Set(comicIds), out = {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return out;
+  for (const [id, entry] of Object.entries(value)) { const note = held.has(id) ? cleanNote(entry) : null; if (note) out[id] = note; }
+  return out;
+}
+
 /**
  * A collection the assistant proposes, checked against the library.
- * input: { name, order: [{ ref: 'c12', sure? } | { missing: 'Title #1', sure? }], replace?: 'existing name',
- *   sources?: [{ title, url }] } (sure: false marks an issue whose place the sources did not confirm)
+ * input: { name, order: [{ ref: 'c12', sure?, note?, chapter?, page?, noteSure? } | { missing: 'Title #1', sure? }],
+ *   replace?: 'existing name', sources?: [{ title, url }] } (sure: false marks an issue whose place the
+ *   sources did not confirm; note: what to read in a big volume; noteSure: false, a tip not confirmed)
  * Returns { proposal } or { error } (a message the assistant can act on, in Portuguese like its tools).
  */
 export function proposeCollection(input, { byRef, comicsById, collections = [] }) {
@@ -164,7 +190,7 @@ export function proposeCollection(input, { byRef, comicsById, collections = [] }
     const same = (Array.isArray(collections) ? collections : []).find(collection => fold(collection.name) === fold(name));
     if (same) return { error: `Já existe a coleção "${same.name}" (${same.comicIds.length} revistas). Para mudá-la, chame de novo com replace: "${same.name}" e a ordem nova completa; para criar outra, use um nome diferente.` };
   }
-  const comicIds = [], missing = [], unknown = [], repeated = [], doubtful = [], seen = new Set();
+  const comicIds = [], missing = [], unknown = [], repeated = [], doubtful = [], seen = new Set(), notes = {};
   let waiting = [];
   const unsure = item => item && typeof item === 'object' && (item.sure === false || item.sure === 'false');
   for (const item of order) {
@@ -176,6 +202,8 @@ export function proposeCollection(input, { byRef, comicsById, collections = [] }
       if (seen.has(id)) { repeated.push(code); continue; }
       seen.add(id); comicIds.push(id);
       if (unsure(item)) doubtful.push(id);
+      const note = typeof item === 'object' ? cleanNote({ text: item.note, chapter: item.chapter, page: item.page, doubtful: item.noteSure === false || item.noteSure === 'false' }) : null;
+      if (note) notes[id] = note;
       for (const entry of waiting) missing.push({ ...entry, before: id });
       waiting = [];
     } else if (typeof item?.missing === 'string' && clean(item.missing, 200)) {
@@ -187,7 +215,7 @@ export function proposeCollection(input, { byRef, comicsById, collections = [] }
   for (let i = 0; i < missing.length; i++) { const { title, before, doubtful: maybe } = missing[i]; missing[i] = { title, before, ...(maybe ? { doubtful: true } : {}) }; }
   if (unknown.length) return { error: `Estes códigos não são de revistas da biblioteca: ${unknown.slice(0, 20).join(', ')}. Use só os códigos [[cN]] que as ferramentas mostram; edições que ele não tem vão como {"missing":"Título #N"}.` };
   if (!comicIds.length) return { error: 'A ordem não tem nenhuma revista da biblioteca. Uma coleção precisa de pelo menos uma.' };
-  return { proposal: { name, comicIds, missing, replaceId: target?.id || '', replaceName: target?.name || '', repeated, sources: proposalSources(input?.sources), doubtful } };
+  return { proposal: { name, comicIds, missing, replaceId: target?.id || '', replaceName: target?.name || '', repeated, sources: proposalSources(input?.sources), doubtful, notes } };
 }
 /** The pages a reading order was checked in: up to 8 web addresses (http or https). */
 export function proposalSources(value) {
@@ -213,5 +241,5 @@ export function cleanProposal(value) {
   const state = ['pending', 'created', 'updated', 'cancelled'].includes(value.state) ? value.state : 'pending';
   const held = new Set(comicIds), doubtful = [...new Set((Array.isArray(value.doubtful) ? value.doubtful : []).filter(id => held.has(id)))];
   return { name, comicIds, missing, replaceId: typeof value.replaceId === 'string' ? value.replaceId.slice(0, 180) : '', replaceName: clean(value.replaceName, 160),
-    state, collectionId: typeof value.collectionId === 'string' ? value.collectionId.slice(0, 180) : '', sources: proposalSources(value.sources), doubtful };
+    state, collectionId: typeof value.collectionId === 'string' ? value.collectionId.slice(0, 180) : '', sources: proposalSources(value.sources), doubtful, notes: cleanNotes(value.notes, comicIds) };
 }

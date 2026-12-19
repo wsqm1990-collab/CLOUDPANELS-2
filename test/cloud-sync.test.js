@@ -275,6 +275,22 @@ test('a checked reading order brings its sources and its doubtful issues to the 
   assert.deepEqual(back.comicIds, ['mega:A', 'mega:C']); assert.equal(back.doubtful, undefined); assert.equal(back.sources.length, 2);
 });
 
+test('reading tips go to the other device by place, and a confirmed tip comes back confirmed', async () => {
+  const { server, phone, ipad } = await twoDevices();
+  const phoneLibrary = library([comic('mega:A', 'X-Men Omnibus 2.cbz'), comic('mega:B', 'Uncanny X-Men 146.cbr')]);
+  const ipadLibrary = library([comic('mega:x:A', 'X-Men Omnibus 2.cbz'), comic('mega:x:B', 'Uncanny X-Men 146.cbr')]);
+  const saga = phoneLibrary.saveOrderedCollection({ name: 'Days of Future Past', comicIds: ['mega:A', 'mega:B'],
+    notes: { 'mega:A': { text: 'Só os capítulos 8 a 12.', chapter: '8', page: 186, doubtful: true } } });
+  await syncReadingPositions({ cloud: phone, store: phoneLibrary });
+  assert.deepEqual(server.rows.get('walter@example.com').data.collections[saga.id].notes, [{ at: 0, text: 'Só os capítulos 8 a 12.', chapter: '8', page: 186, doubtful: true }]);
+  await syncReadingPositions({ cloud: ipad, store: ipadLibrary });
+  assert.deepEqual(ipadLibrary.state.collections.find(c => c.id === saga.id).notes, { 'mega:x:A': { text: 'Só os capítulos 8 a 12.', chapter: '8', page: 186, doubtful: true } });
+  assert.deepEqual(await syncReadingPositions({ cloud: ipad, store: ipadLibrary }), { applied: 0, sent: false }, 'nothing changes back and forth');
+  ipadLibrary.confirmInCollection(saga.id, { noteFor: 'mega:x:A' }); at(ipadLibrary, saga.id, '2099-01-01T00:00:00.000Z');
+  await syncReadingPositions({ cloud: ipad, store: ipadLibrary }); await syncReadingPositions({ cloud: phone, store: phoneLibrary });
+  assert.deepEqual(phoneLibrary.state.collections.find(c => c.id === saga.id).notes, { 'mega:A': { text: 'Só os capítulos 8 a 12.', chapter: '8', page: 186 } });
+});
+
 test('a collection changed on one device changes on the other; a deletion goes too and does not come back', async () => {
   const { phone, ipad } = await twoDevices();
   const files = [comic('mega:A', 'One.cbz'), comic('mega:B', 'Two.cbz'), comic('mega:C', 'Three.cbz')];
