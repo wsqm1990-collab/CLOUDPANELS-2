@@ -162,7 +162,7 @@ for (const label of labels) for (const result of runs[label].results) if (byId.h
 // A fixed shuffle, so the judge never sees one version's answers in a row.
 let seed = 20261219; const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
 for (let i = jobs.length - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [jobs[i], jobs[j]] = [jobs[j], jobs[i]]; }
-const verdicts = {}; let next = 0, judgeUsage = [];
+const verdicts = {}, judgedNow = new Set(); let next = 0, judgeUsage = [];
 const cachePath = here + 'results/verdicts.json';
 const cached = existsSync(cachePath) ? JSON.parse(readFileSync(cachePath, 'utf8')) : {};
 async function worker() {
@@ -170,6 +170,7 @@ async function worker() {
     const { label, result } = jobs[next++];
     const id = `${label}/${result.id}`;
     verdicts[id] = cached[id] && !cached[id].error ? cached[id] : key ? await judge(byId.get(result.id), result) : { error: 'no key' };
+    if (!(cached[id] && !cached[id].error)) judgedNow.add(result.id);
     if (verdicts[id].usage) judgeUsage.push(verdicts[id].usage);
     process.stdout.write('.');
   }
@@ -209,7 +210,8 @@ if (b) {
   report.push(`| Categoria | ${a} |`, '|---|---|');
   for (const [name, k, , d] of rows) report.push(`| ${name} | ${n(summaries[a][k], d)} |`);
 }
-report.push('', `Respondidas: ${labels.map(l => `${l} ${summaries[l].answered}/100 (erros ${summaries[l].errors})`).join(' · ')}`,
+report.push('', `Julgadas agora: ${judgedNow.size === questions.length ? 'todas' : [...judgedNow].sort().join(', ') || 'nenhuma (veredictos anteriores)'}`,
+  `Respondidas: ${labels.map(l => `${l} ${summaries[l].answered}/100 (erros ${summaries[l].errors})`).join(' · ')}`,
   `Concordância juiz × padrões do gabarito: ${labels.map(l => `${l} ${n(summaries[l].patternAgreement)}% (fatos), ${n(summaries[l].orderAgreement)}% (ordens)`).join(' · ')}`, '');
 for (const label of labels) report.push(`Por tipo (${label}): ` + Object.entries(summaries[label].byCategory).map(([c, v]) => `${c} ${n(v.precision)}% certas / ${n(v.coverage)}% cobertura / ${v.incorrect} erradas`).join(' · '));
 writeFileSync(here + 'results/report.md', report.join('\n') + '\n');

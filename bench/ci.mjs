@@ -64,6 +64,16 @@ if (job.mode === 'run') {
     console.log(`${label}: ${merged.results.filter(r => r.answer).length} answered from ${parts.length} run(s).`);
     writeFileSync(here + `results/${label}.json`, JSON.stringify(merged, null, 1));
   }
+  // The judge's verdicts of an earlier grading can be kept, judging again only the
+  // questions whose answer key was corrected since (for every version alike).
+  if (job.verdictsFrom) {
+    const dir = `${here}results/download-verdicts`;
+    run('gh', ['run', 'download', String(job.verdictsFrom), '-R', process.env.GITHUB_REPOSITORY, '-D', dir]);
+    const kept = JSON.parse(readFileSync(find(dir, 'verdicts.json'), 'utf8'));
+    for (const id of Object.keys(kept)) if ((job.rejudge || []).includes(id.split('/')[1])) delete kept[id];
+    console.log(`Kept ${Object.keys(kept).length} verdicts from run ${job.verdictsFrom}; judging again: ${(job.rejudge || []).join(', ')}.`);
+    writeFileSync(here + 'results/verdicts.json', JSON.stringify(kept));
+  }
   run('node', ['bench/grade.mjs', '--labels', Object.keys(job.runs).join(',')]);
   summary(readFileSync(here + 'results/report.md', 'utf8'));
   printData('results/grades.json'); printData('results/verdicts.json');

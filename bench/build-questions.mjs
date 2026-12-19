@@ -15,9 +15,10 @@ const B = [
       expect: 'A Secret Wars de Jonathan Hickman (2015, arte de Esad Ribić) é a da pasta "Marvel / Eventos / Secret Wars": Secret Wars 001 a 009 (9 edições; a ficha diz volume 2015), mais a 000 do Free Comic Book Day, um prelúdio opcional. A pasta "Marvel / Clássicos / Secret Wars" é a Marvel Super-Heroes Secret Wars de 1984 (Jim Shooter), 12 edições, das quais a #7 não está na biblioteca.' },
     sources: ['https://www.marvel.com/articles/comics/secret-wars-official-marvel-guide', 'https://en.wikipedia.org/wiki/Secret_Wars'] },
   { id: 'B02', difficulty: 'easy', origin: 'EUA · Marvel', question: 'Tenho as Amazing Spider-Man 298, 299 e 300. Em qual delas o Venom aparece pela primeira vez por completo, e em qual ele só aparece rapidamente?',
-    edition: { targets: ['asm63-300', 'asm63-299'], decoys: ['asm63-298'],
-      expect: 'The Amazing Spider-Man #300 (maio de 1988) é a primeira aparição completa do Venom; a #299 tem só uma aparição breve (cameo). Roteiro de David Michelinie, arte de Todd McFarlane.' },
-    sources: ['https://en.wikipedia.org/wiki/Venom_(character)'] },
+    // (Corrected after the runs, for both versions alike: Key Collector counts #298 as a first, shadowy cameo.)
+    edition: { targets: ['asm63-300', 'asm63-299'], optional: ['asm63-298'], decoys: [],
+      expect: 'The Amazing Spider-Man #300 (maio de 1988) é a primeira aparição completa do Venom. As aparições rápidas (cameo) vêm antes: a #299 (abril de 1988), em que o Venom aparece inteiro na última página, é a mais citada como o primeiro cameo; a Key Collector Comics conta também a #298 (março de 1988), em que o simbionte aparece de relance sobre as mãos de Eddie Brock, nas sombras, como o primeiro cameo (e a #299 como o segundo). Outras fontes dizem que a #298 traz só Eddie Brock. Roteiro de David Michelinie, arte de Todd McFarlane.' },
+    sources: ['https://en.wikipedia.org/wiki/Venom_(character)', 'https://www.keycollectorcomics.com/character/venom,7022', 'https://30thcenturycomics.co.uk/american-update-spider-mania-max-mighty-marvel-firsts-amazing-298-300-the-venom-trilogy'] },
   { id: 'B03', difficulty: 'medium', origin: 'EUA · Marvel', question: 'Tenho duas Amazing Spider-Man 036. Qual delas é a edição sobre o 11 de setembro?',
     edition: { targets: ['asm99-036'], decoys: ['asm63-036'],
       expect: 'A da pasta "Amazing Spider-Man (1999)": The Amazing Spider-Man vol. 2 #36, capa de dezembro de 2001 (lançada em outubro de 2001), a edição de capa preta, de J. Michael Straczynski e John Romita Jr. A 036 da pasta (1963) é de 1966.' },
