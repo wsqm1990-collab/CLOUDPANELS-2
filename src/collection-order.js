@@ -22,18 +22,19 @@ export function collectionItems(collection, comicsById) {
     if (entry.before && present.has(entry.before)) { if (!before.has(entry.before)) before.set(entry.before, []); before.get(entry.before).push(entry); }
     else atEnd.push(entry);
   }
-  // (Issues whose place the sources did not confirm carry doubtful: true.)
-  const unsure = new Set(Array.isArray(collection?.doubtful) ? collection.doubtful : []), doubt = yes => yes ? { doubtful: true } : {};
-  const notes = collection?.notes && typeof collection.notes === 'object' ? collection.notes : {}, tip = id => notes[id]?.text ? { note: notes[id] } : {};
+  // (The AI decides every place itself: no item is shown as doubtful, not even
+  // in collections made when it still marked some "to check".)
+  const notes = collection?.notes && typeof collection.notes === 'object' ? collection.notes : {};
+  const tip = id => { if (!notes[id]?.text) return {}; const { doubtful, ...note } = notes[id]; return { note }; };
   // (Complements of a proposed order carry extra: true.)
   const extras = new Set(Array.isArray(collection?.extras) ? collection.extras : []), extra = yes => yes ? { extra: true } : {};
   const items = []; let position = 0;
   for (const id of ids) {
-    for (const entry of before.get(id) || []) items.push({ type: 'missing', title: entry.title, position: ++position, ...doubt(entry.doubtful === true), ...extra(entry.extra === true) });
+    for (const entry of before.get(id) || []) items.push({ type: 'missing', title: entry.title, position: ++position, ...extra(entry.extra === true) });
     const comic = comicsById.get(id);
-    if (comic) items.push({ type: 'comic', comic, position: ++position, ...doubt(unsure.has(id)), ...tip(id), ...extra(extras.has(id)) });
+    if (comic) items.push({ type: 'comic', comic, position: ++position, ...tip(id), ...extra(extras.has(id)) });
   }
-  for (const entry of atEnd) items.push({ type: 'missing', title: entry.title, position: ++position, ...doubt(entry.doubtful === true), ...extra(entry.extra === true) });
+  for (const entry of atEnd) items.push({ type: 'missing', title: entry.title, position: ++position, ...extra(entry.extra === true) });
   return items;
 }
 
@@ -184,9 +185,9 @@ export function cleanNotes(value, comicIds = []) {
 
 /**
  * A collection the assistant proposes, checked against the library.
- * input: { name, order: [{ ref: 'c12', sure?, note?, chapter?, page?, noteSure? } | { missing: 'Title #1', sure? }],
- *   replace?: 'existing name', sources?: [{ title, url }] } (sure: false marks an issue whose place the
- *   sources did not confirm; note: what to read in a big volume; noteSure: false, a tip not confirmed)
+ * input: { name, order: [{ ref: 'c12', kind?, note?, chapter?, page? } | { missing: 'Title #1', kind? }],
+ *   replace?: 'existing name', sources?: [{ title, url }] } (kind: 'extra' marks a complement; note:
+ *   what to read in a big volume). The AI decides every item: nothing is marked doubtful.
  * Returns { proposal } or { error } (a message the assistant can act on, in Portuguese like its tools).
  */
 export function proposeCollection(input, { byRef, comicsById, collections = [] }) {
@@ -206,7 +207,6 @@ export function proposeCollection(input, { byRef, comicsById, collections = [] }
   }
   const comicIds = [], missing = [], unknown = [], repeated = [], doubtful = [], extras = [], seen = new Set(), notes = {};
   let waiting = [];
-  const unsure = item => item && typeof item === 'object' && (item.sure === false || item.sure === 'false');
   // Complements (prelude, epilogue, tie-in): he chooses on the card whether they go in.
   const extra = item => item && typeof item === 'object' && /^(extra|complement|optional)$/i.test(String(item.kind || ''));
   for (const item of order) {
@@ -217,14 +217,13 @@ export function proposeCollection(input, { byRef, comicsById, collections = [] }
       if (!id || !comicsById.has(id)) { unknown.push(code); continue; }
       if (seen.has(id)) { repeated.push(code); continue; }
       seen.add(id); comicIds.push(id);
-      if (unsure(item)) doubtful.push(id);
       if (extra(item)) extras.push(id);
-      const note = typeof item === 'object' ? cleanNote({ text: item.note, chapter: item.chapter, page: item.page, doubtful: item.noteSure === false || item.noteSure === 'false' }) : null;
+      const note = typeof item === 'object' ? cleanNote({ text: item.note, chapter: item.chapter, page: item.page }) : null;
       if (note) notes[id] = note;
       for (const entry of waiting) missing.push({ ...entry, before: id });
       waiting = [];
     } else if (typeof item?.missing === 'string' && clean(item.missing, 200)) {
-      if (missing.length + waiting.length < MAX_MISSING) waiting.push({ title: clean(item.missing, 200), ...(unsure(item) ? { doubtful: true } : {}), ...(extra(item) ? { extra: true } : {}) });
+      if (missing.length + waiting.length < MAX_MISSING) waiting.push({ title: clean(item.missing, 200), ...(extra(item) ? { extra: true } : {}) });
     }
   }
   for (const entry of waiting) missing.push({ title: entry.title, before: '', ...(entry.doubtful ? { doubtful: true } : {}), ...(entry.extra ? { extra: true } : {}) });

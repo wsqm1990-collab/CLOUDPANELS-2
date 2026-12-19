@@ -193,30 +193,32 @@ test('the chat keeps the proposed collections with their answer, checked when th
 
 import { comicDetailsTools, COMIC_SOURCES } from '../src/assistant.js';
 
-test('a checked reading order: sources and doubtful issues go into the proposal, and the collections show them', () => {
+test('a checked reading order: its sources go into the proposal; the AI decides every item, so nothing is left "to check"', () => {
   const state = bigLibrary(), index = buildLibraryIndex(state, { folderOf });
   const refOf = id => [...index.byRef].find(([, value]) => value === id)[0];
   const collections = [], proposals = [], tools = collectionTools(index, { collections: () => collections, proposals });
   const said = tools.propose_collection.run({ name: 'Saga 7', sources: [{ title: 'Comic Book Herald', url: 'https://www.comicbookherald.com/saga-7' }, { title: 'Metron', url: 'https://metron.cloud/series/saga-7/' }],
     order: [{ ref: refOf('mega:f7n1') }, { missing: 'Series 7 Annual #1', sure: false }, { ref: refOf('mega:f7n2'), sure: false }] });
-  assert.match(said, /conferida em 2 fontes; 2 itens marcados "a conferir"/);
-  assert.deepEqual(proposals[0].doubtful, ['mega:f7n2']);
-  assert.deepEqual(proposals[0].missing, [{ title: 'Series 7 Annual #1', before: 'mega:f7n2', doubtful: true }]);
+  assert.match(said, /conferida em 2 fontes/); assert.doesNotMatch(said, /a conferir/);
+  assert.deepEqual(proposals[0].doubtful, [], 'a "sure" it may still send is ignored');
+  assert.deepEqual(proposals[0].missing, [{ title: 'Series 7 Annual #1', before: 'mega:f7n2' }]);
   assert.equal(proposals[0].sources[0].title, 'Comic Book Herald');
   assert.match(tools.propose_collection.run({ name: 'Saga 8', order: [{ ref: refOf('mega:f7n1') }] }), /sem fontes informadas/, 'it is told when it sent no sources');
-  // Created: the collection shows the AI what is still to check, and where it was checked.
-  collections.push({ id: 'col-7', name: 'Saga 7', ordered: true, comicIds: ['mega:f7n1', 'mega:f7n2'], missing: proposals[0].missing, doubtful: ['mega:f7n2'], sources: proposals[0].sources });
+  // A collection an older version marked "to check": the AI sees it decided, and where it was checked.
+  collections.push({ id: 'col-7', name: 'Saga 7', ordered: true, comicIds: ['mega:f7n1', 'mega:f7n2'], missing: [{ title: 'Series 7 Annual #1', before: 'mega:f7n2', doubtful: true }], doubtful: ['mega:f7n2'], sources: proposals[0].sources });
   const inside = tools.my_collections.run({ name: 'Saga 7' });
   assert.match(inside, /Conferida em: Comic Book Herald \(https:\/\/www\.comicbookherald\.com\/saga-7\); Metron/);
-  assert.match(inside, /2\. \(faltando, não está na biblioteca\) Series 7 Annual #1 — \(a conferir/);
-  assert.match(inside, /3\. .*— \(a conferir/);
-  assert.doesNotMatch(inside.split('\n').find(line => line.startsWith('1.')), /a conferir/);
-  // The schema asks for them; the instructions say to research and check.
+  assert.match(inside, /^2\. \(faltando, não está na biblioteca\) Series 7 Annual #1$/m);
+  assert.doesNotMatch(inside, /a conferir/);
+  // There is no way left to hand an item to him to check; the instructions say it decides.
   const schema = tools.propose_collection.definition.input_schema;
-  assert.equal(schema.properties.order.items.properties.sure.type, 'boolean');
+  assert.equal(schema.properties.order.items.properties.sure, undefined); assert.equal(schema.properties.order.items.properties.noteSure, undefined);
   assert.equal(schema.properties.sources.items.required.join(), 'url');
   const prompt = systemPrompt('(resumo)', 'pt-BR');
-  assert.match(prompt, /Nunca monte a ordem só de memória/); assert.match(prompt, /web_fetch/); assert.match(prompt, /sure: false/); assert.match(prompt, /read_comic_details/);
+  assert.match(prompt, /Nunca monte a ordem só de memória/); assert.match(prompt, /web_fetch/); assert.match(prompt, /read_comic_details/);
+  assert.match(prompt, /Quem decide é você, nunca ele/); assert.match(prompt, /"Está certo\." ou "Está errado: o certo é…"/); assert.match(prompt, /Nada fica para ele conferir/);
+  assert.match(prompt, /Use o que você já sabe junto com a pesquisa/); assert.match(prompt, /com personalidade/);
+  assert.doesNotMatch(prompt, /sure: false|noteSure|"a conferir"|pode variar"?, use|diga exatamente o que ficou em aberto/);
 });
 
 test('the details file inside comics is read for the AI, three at a time, with a clear line for each', async () => {
@@ -305,7 +307,8 @@ test('tips for a collection already made: only its big volumes, only its own com
   let saved = null;
   const tools = tipsTools(index, collection, { onTips: notes => { saved = notes; } });
   const answer = tools.set_reading_tips.run({ tips: [{ ref: 'c1', note: 'Só os capítulos 8 a 12.', chapter: '8', page: 186 }, { ref: '[[c2]]', note: '  ' }, { ref: 'c3', note: 'not in this collection' }, { ref: 'c2', note: 'Leia inteira.', noteSure: false }] });
-  assert.deepEqual(saved, { o1: { text: 'Só os capítulos 8 a 12.', chapter: '8', page: 186 }, i1: { text: 'Leia inteira.', doubtful: true } });
+  assert.deepEqual(saved, { o1: { text: 'Só os capítulos 8 a 12.', chapter: '8', page: 186 }, i1: { text: 'Leia inteira.' } }, 'it decides: no tip is left to check');
+  assert.doesNotMatch(tipsPrompt('pt-BR'), /noteSure/); assert.equal(tools.set_reading_tips.definition.input_schema.properties.tips.items.properties.noteSure, undefined);
   assert.match(answer, /^Dicas gravadas: 2\. Ignorados \(não são desta coleção\): c3\./);
   tools.set_reading_tips.run({ tips: [] }); assert.deepEqual(saved, {}, 'an empty list is an answer too: nothing big');
   assert.match(tipsPrompt('pt-BR'), /A ordem e os itens da coleção não mudam/); assert.match(tipsPrompt('pt-BR'), /português do Brasil/);
@@ -321,7 +324,7 @@ test('tips for a collection already made: only its big volumes, only its own com
 import { BLOCKED_SOURCES, speak } from '../src/assistant.js';
 test('the AI confirms specific facts in reference sources and says where; ComicBase is never searched, Comic Vine pages are not read', async () => {
   const prompt = systemPrompt('(resumo)', 'en');
-  assert.match(prompt, /nunca responda de memória um dado específico/);
+  assert.match(prompt, /antes de afirmar um dado específico/);
   for (const source of ['comics.org', 'bedetheque.com', 'tebeosfera.com', 'mangabaka.org', 'lastdodo.com']) { assert.match(prompt, new RegExp(source.replace('.', '\\.'))); assert.ok(COMIC_SOURCES.includes(source), source); }
   assert.match(prompt, /contam como uma fonte só/); assert.match(prompt, /data de capa \(cover date\) ou a de lançamento \(on-sale\)/);
   assert.match(prompt, /cameo/); assert.match(prompt, /premissa errada/); assert.match(prompt, /semelhança temática ou hipótese/);
