@@ -7,10 +7,18 @@
 import { readFileSync, appendFileSync, existsSync, mkdirSync, readdirSync, copyFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 
 const here = new URL('.', import.meta.url).pathname;
 const job = JSON.parse(readFileSync(here + 'job.json', 'utf8'));
 const summary = text => { if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text + '\n'); };
+// The results also go into the log (compressed), where they can be read with the run's log.
+function printData(file) {
+  const data = gzipSync(readFileSync(here + file)).toString('base64');
+  console.log(`=== DATA ${file} ${data.length} ===`);
+  for (let at = 0; at < data.length; at += 8000) console.log('DATA:' + data.slice(at, at + 8000));
+  console.log(`=== END ${file} ===`);
+}
 const run = (cmd, args) => execFileSync(cmd, args, { stdio: 'inherit', env: process.env });
 
 // The fingerprint of the test itself (questions, answer key, test library and the program that asks):
@@ -28,6 +36,7 @@ if (job.mode === 'run') {
   run('node', args);
   const out = JSON.parse(readFileSync(here + `results/${job.label}.json`, 'utf8'));
   summary(`Run **${job.label}** (version ${out.version}): ${out.results.filter(r => r.answer).length} answered, US$ ${out.totalCost.toFixed(2)}.`);
+  printData(`results/${job.label}.json`);
 } else if (job.mode === 'grade') {
   for (const [label, id] of Object.entries(job.runs || {})) {
     if (existsSync(here + `results/${label}.json`)) continue;
@@ -39,4 +48,5 @@ if (job.mode === 'run') {
   }
   run('node', ['bench/grade.mjs', '--labels', Object.keys(job.runs).join(',')]);
   summary(readFileSync(here + 'results/report.md', 'utf8'));
+  printData('results/grades.json'); printData('results/verdicts.json');
 } else throw new Error('Unknown mode ' + job.mode);
