@@ -31,11 +31,17 @@ function cbz(files) {
   return Buffer.concat([...locals, directory, end]);
 }
 
-/** A comic of `pages` pages, with a ComicInfo.xml when `info` is given ({ Series, Volume, Number, Year, Publisher, Title }). */
-function comicFile({ pages = 3, info = null, colour } = {}) {
+/**
+ * A comic of `pages` pages, with a ComicInfo.xml when `info` is given ({ Series, Volume, Number, Year, Publisher, Title }).
+ * chapters: [[folder name, pages], …] puts the pages in one folder per chapter (a big volume).
+ * bookmarks: [[page (0 = the first), label], …] chapter bookmarks in the ComicInfo.xml.
+ */
+function comicFile({ pages = 3, info = null, colour, chapters = null, bookmarks = null } = {}) {
   const page = png(600, 900, colour);
-  const files = Array.from({ length: pages }, (_, i) => [`${String(i + 1).padStart(3, '0')}.png`, page]);
-  if (info) files.push(['ComicInfo.xml', Buffer.from(`<?xml version="1.0" encoding="utf-8"?>\n<ComicInfo>${Object.entries(info).map(([tag, value]) => `<${tag}>${value}</${tag}>`).join('')}</ComicInfo>`, 'utf8')]);
+  const files = chapters ? chapters.flatMap(([folder, count]) => Array.from({ length: count }, (_, i) => [`${folder}/${String(i + 1).padStart(3, '0')}.png`, page]))
+    : Array.from({ length: pages }, (_, i) => [`${String(i + 1).padStart(3, '0')}.png`, page]);
+  const marks = bookmarks ? `<Pages>${bookmarks.map(([image, label]) => `<Page Image="${image}" Bookmark="${label}"/>`).join('')}</Pages>` : '';
+  if (info) files.push(['ComicInfo.xml', Buffer.from(`<?xml version="1.0" encoding="utf-8"?>\n<ComicInfo>${Object.entries(info).map(([tag, value]) => `<${tag}>${value}</${tag}>`).join('')}${marks}</ComicInfo>`, 'utf8')]);
   return cbz(files);
 }
 

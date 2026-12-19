@@ -126,7 +126,7 @@ export function buildLibraryIndex(state, { folderOf } = {}) {
     let folder = ''; try { folder = String(folderOf?.(comic) || ''); } catch { folder = ''; }
     const status = p?.status === 'finished' ? 'finished' : p?.status === 'reading' ? 'reading' : 'unread';
     const title = String(comic.metadata?.title || comic.name || '').replace(/\.[a-z0-9]{2,4}$/i, '');
-    entries.push({ id: comic.id, ref, title, name: comic.name, folder, series: seriesName(comic), issue: issueNumber(comic),
+    entries.push({ id: comic.id, ref, title, name: comic.name, size: Number(comic.size) || 0, folder, series: seriesName(comic), issue: issueNumber(comic),
       publisher: comic.metadata?.publisher || '', year: comic.metadata?.year || '', status, page: p?.page, pageCount: p?.pageCount,
       updatedAt: p?.updatedAt || '', favorite: favorites.has(comic.id), later: later.has(comic.id),
       haystack: fold([title, comic.name, folder, seriesName(comic), comic.metadata?.publisher, comic.metadata?.year, (comic.metadata?.characters || []).join(' ')].join(' ')) });
@@ -279,7 +279,8 @@ export function collectionTools(index, { collections = () => [], proposals = [] 
         const items = collectionItems(collection, comicsById), unsure = item => item.doubtful ? ' — (a conferir: as fontes não confirmaram)' : '';
         const sources = collection.ordered && collection.sources?.length ? `Conferida em: ${collection.sources.map(s => `${s.title} (${s.url})`).join('; ')}.` : '';
         return [`Coleção: ${collection.name} — ${collection.ordered ? 'em ordem de leitura própria' : 'feita à mão, sem ordem própria'}; ${items.length} itens.`, ...(sources ? [sources] : []),
-          ...items.slice(0, 400).map(item => (item.type === 'comic' ? `${item.position}. ${entryLine(item.comic)}` : `${item.position}. (faltando, não está na biblioteca) ${item.title}`) + unsure(item))].join('\n');
+          ...items.slice(0, 400).map(item => (item.type === 'comic' ? `${item.position}. ${entryLine(item.comic)}` : `${item.position}. (faltando, não está na biblioteca) ${item.title}`) + unsure(item)
+            + (item.note ? ` — O que ler: ${item.note.text}${item.note.page ? ` (começa na pág. ${item.note.page}${item.note.chapter ? `, capítulo ${item.note.chapter}` : ''})` : ''}${item.note.doubtful ? ' (dica a conferir)' : ''}` : ''))].join('\n');
       },
     },
     propose_collection: {
@@ -289,7 +290,11 @@ export function collectionTools(index, { collections = () => [], proposals = [] 
           order: { type: 'array', description: 'A ordem de leitura completa, da primeira à última edição.', items: { type: 'object', properties: {
             ref: { type: 'string', description: 'Código de uma revista da biblioteca, como c12.' },
             missing: { type: 'string', description: 'Edição que faz parte da ordem mas não está na biblioteca, como "Civil War: Front Line #1".' },
-            sure: { type: 'boolean', description: 'false quando as fontes não confirmaram esta edição neste lugar (ou discordam entre si). Deixe de fora quando estiver confirmada.' } } } },
+            sure: { type: 'boolean', description: 'false quando as fontes não confirmaram esta edição neste lugar (ou discordam entre si). Deixe de fora quando estiver confirmada.' },
+            note: { type: 'string', description: 'Só para volumes grandes que juntam várias edições (omnibus, TPB, capa dura, encadernado, Deluxe, Absolute, coleção histórica): o que ler dele para esta coleção, em uma ou duas frases curtas. Ex.: "Só os capítulos 8 a 12 (Uncanny X-Men #141 a #145). O resto do volume são outras histórias." ou "Leia inteira: o volume todo é esta história." Revista comum fica sem note.' },
+            chapter: { type: 'string', description: 'O capítulo onde começa a parte a ler, como "8" (só com note).' },
+            page: { type: 'integer', description: 'A página onde começa a parte a ler (1 = a primeira). Só quando read_comic_details mostrou onde começam os capítulos desse arquivo; nunca estime.' },
+            noteSure: { type: 'boolean', description: 'false quando você não tem certeza de quais capítulos ler. Deixe de fora quando estiver confirmado.' } } } },
           sources: { type: 'array', description: 'As páginas da web onde você conferiu a ordem (até 8): título e endereço.', items: { type: 'object', properties: {
             title: { type: 'string', description: 'Nome do site ou da página, como "Comic Book Herald".' }, url: { type: 'string', description: 'Endereço da página (https://...).' } }, required: ['url'] } },
           replace: { type: 'string', description: 'Só para mudar uma coleção que já existe: o nome dela. A ordem enviada substitui a anterior inteira.' } },
@@ -300,8 +305,8 @@ export function collectionTools(index, { collections = () => [], proposals = [] 
         const proposal = result.proposal, same = proposals.findIndex(p => p.name.toLowerCase() === proposal.name.toLowerCase() || (proposal.replaceId && p.replaceId === proposal.replaceId));
         if (same >= 0) proposals.splice(same, 1);
         proposals.push(proposal);
-        const unsure = proposal.doubtful.length + proposal.missing.filter(m => m.doubtful).length;
-        return `Proposta pronta: "${proposal.name}" com ${proposal.comicIds.length} revistas da biblioteca${proposal.missing.length ? ` e ${proposal.missing.length} edições faltando` : ''}${proposal.sources.length ? `; conferida em ${proposal.sources.length} ${proposal.sources.length === 1 ? 'fonte' : 'fontes'}` : '; sem fontes informadas'}${unsure ? `; ${unsure} ${unsure === 1 ? 'item marcado' : 'itens marcados'} "a conferir"` : ''}${proposal.replaceName ? `, substituindo a coleção "${proposal.replaceName}"` : ''}${proposal.repeated.length ? `; repetidas ignoradas: ${proposal.repeated.join(', ')}` : ''}. O app mostra um cartão com a ordem inteira e o usuário confirma tocando no botão; nada foi criado ainda. Agora responda curto, sem repetir a lista.`;
+        const unsure = proposal.doubtful.length + proposal.missing.filter(m => m.doubtful).length, tips = Object.keys(proposal.notes || {}).length;
+        return `Proposta pronta: "${proposal.name}" com ${proposal.comicIds.length} revistas da biblioteca${proposal.missing.length ? ` e ${proposal.missing.length} edições faltando` : ''}${proposal.sources.length ? `; conferida em ${proposal.sources.length} ${proposal.sources.length === 1 ? 'fonte' : 'fontes'}` : '; sem fontes informadas'}${unsure ? `; ${unsure} ${unsure === 1 ? 'item marcado' : 'itens marcados'} "a conferir"` : ''}${tips ? `; ${tips} ${tips === 1 ? 'dica' : 'dicas'} do que ler em volumes grandes` : ''}${proposal.replaceName ? `, substituindo a coleção "${proposal.replaceName}"` : ''}${proposal.repeated.length ? `; repetidas ignoradas: ${proposal.repeated.join(', ')}` : ''}. O app mostra um cartão com a ordem inteira e o usuário confirma tocando no botão; nada foi criado ainda. Agora responda curto, sem repetir a lista.`;
       },
     },
   };
@@ -316,14 +321,23 @@ export function collectionTools(index, { collections = () => [], proposals = [] 
 export function comicDetailsTools(index, { readDetails } = {}) {
   const { entries, byRef } = index, comicsById = new Map(entries.map(entry => [entry.id, entry]));
   const fields = [['Série', 'series'], ['Volume', 'volume'], ['Número', 'issue'], ['Ano', 'year'], ['Editora', 'publisher'], ['Título', 'title']];
+  const megabytes = bytes => bytes >= 1024 * 1024 ? `${Math.round(bytes / (1024 * 1024))} MB` : '';
   async function one(ref) {
     const id = byRef.get(ref), entry = id ? comicsById.get(id) : null;
     if (!entry) return `${ref}: não é um código de revista da biblioteca.`;
+    const size = megabytes(entry.size);
     try {
       const found = await readDetails(id);
-      if (!found) return `[[${ref}]] ${entry.name}: este formato não tem ficha legível (só arquivos CBZ têm).`;
+      if (!found) return `[[${ref}]] ${entry.name}${size ? ` (${size})` : ''}: este formato não tem ficha legível nem contagem de páginas (só arquivos CBZ têm).`;
       const parts = fields.filter(([, key]) => found[key]).map(([label, key]) => `${label}: ${String(found[key]).slice(0, 160)}`);
-      return parts.length ? `[[${ref}]] ${entry.name} — ${parts.join('; ')}` : `[[${ref}]] ${entry.name}: o arquivo não tem ficha ComicInfo.`;
+      if (found.pages) parts.push(`Páginas: ${found.pages}`);
+      if (size) parts.push(size);
+      const lines = [parts.length && fields.some(([, key]) => found[key]) ? `[[${ref}]] ${entry.name} — ${parts.join('; ')}` : `[[${ref}]] ${entry.name} — sem ficha ComicInfo${parts.length ? `; ${parts.join('; ')}` : ''}`];
+      // Where its chapters start, when the file itself says so (for the tips' page).
+      const chapters = Array.isArray(found.chapters) ? found.chapters : [];
+      if (chapters.length) lines.push(`   Capítulos (página onde começa): ${chapters.slice(0, 80).map((c, i) => `${i + 1}) pág. ${c.page} — ${String(c.label).slice(0, 80)}`).join('; ')}${chapters.length > 80 ? `; … e mais ${chapters.length - 80}` : ''}`);
+      else if (found.pages >= 100) lines.push('   O arquivo não marca onde começa cada capítulo: não informe page para ele.');
+      return lines.join('\n');
     } catch (error) {
       if (error?.name === 'AbortError') throw error;
       return `[[${ref}]] ${entry.name}: não deu para ler agora (${String(error?.message || error).slice(0, 140)}).`;
@@ -331,7 +345,7 @@ export function comicDetailsTools(index, { readDetails } = {}) {
   }
   return {
     read_comic_details: {
-      definition: { name: 'read_comic_details', description: 'Lê a ficha (ComicInfo) gravada dentro dos arquivos CBZ da biblioteca: série, volume (ano em que a série começou), número, ano, editora e título, como a editora ou um catalogador gravou. Use quando o nome do arquivo deixar dúvida sobre qual edição é (volume, número, anual, edição .1). Até 10 revistas por vez.',
+      definition: { name: 'read_comic_details', description: 'Lê a ficha (ComicInfo) gravada dentro dos arquivos CBZ da biblioteca: série, volume (ano em que a série começou), número, ano, editora e título, como a editora ou um catalogador gravou; e também quantas páginas o arquivo tem e, quando o próprio arquivo marca, a página onde começa cada capítulo. Use quando o nome do arquivo deixar dúvida sobre qual edição é (volume, número, anual, edição .1) e para os volumes grandes (omnibus, TPB, encadernados). Até 10 revistas por vez.',
         input_schema: { type: 'object', properties: { refs: { type: 'array', items: { type: 'string' }, description: 'Códigos das revistas, como ["c12", "c13"].' } }, required: ['refs'] } },
       async run(input = {}) {
         const refs = [...new Set((Array.isArray(input.refs) ? input.refs : [input.refs]).map(ref => String(ref ?? '').replace(/[[\]\s]/g, '')).filter(Boolean))].slice(0, 10);
@@ -382,6 +396,7 @@ Ordens de leitura exatas (para coleções e quando ele pedir uma ordem):
 - Em propose_collection, mande em sources as páginas onde conferiu (título e endereço). Marque sure: false em cada item que as fontes não confirmaram naquele lugar, ou em que elas discordam; os confirmados ficam sem sure. Ele vê esses itens marcados como "a conferir".
 - Na resposta, diga numa frase quais fontes usou e quais itens ficaram a conferir, e por quê.
 - Se ele já corrigiu uma coleção à mão (veja com my_collections), mantenha as correções dele ao refazê-la, a não ser que ele peça o contrário.
+- Volumes grandes (omnibus, TPB, capa dura, encadernado, Deluxe, Absolute, coleção histórica, ou um arquivo de muitas páginas): pesquise quais edições o volume junta e, em note, diga o que ler dele para esta coleção — só os capítulos ou edições que fazem parte dela (com os números das edições) ou "Leia inteira" quando o volume todo faz parte. Revista comum fica sem note. Use read_comic_details nesses volumes: se ele mostrar onde começam os capítulos, informe chapter e page da parte a ler; senão, não informe page. Se não tiver certeza de quais capítulos, marque noteSure: false.
 
 Regras:
 - Quando citar uma revista que está na biblioteca, use exatamente o código dela entre colchetes duplos, por exemplo [[c12]] — o app transforma isso num botão que abre a revista. Não invente códigos: use só os que aparecem no resumo ou nas ferramentas.

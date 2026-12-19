@@ -1,5 +1,5 @@
 // Metadata only. MEGA sessions, passwords, keys and file bytes never enter this store.
-import { reanchorMissing, MAX_MISSING } from './collection-order.js';
+import { reanchorMissing, MAX_MISSING, cleanNotes } from './collection-order.js';
 import { quickActions, QUICK_DEFAULT } from './quick-menu.js';
 export const STORAGE_KEY = 'cloudpanels.library.v1';
 const MAX_RETIRED = 3000;
@@ -33,11 +33,12 @@ export const collectionSources = value => (Array.isArray(value) ? value : []).fi
   .slice(0, 8).map(entry => ({ title: string(entry.title, 160) || String(entry.url).replace(/^https?:\/\//i, '').slice(0, 160), url: String(entry.url) }));
 // The comics of a reading order not confirmed in those sources (only comics it holds).
 const doubtfulIds = (value, comicIds) => { const held = new Set(comicIds); return [...new Set((Array.isArray(value) ? value : []).filter(id => held.has(id)))]; };
-// A reading order's sources and doubts, kept only when there are any.
+// A reading order's sources, doubts and reading tips, kept only when there are any.
 const withChecks = (entry, value) => {
-  const sources = collectionSources(value?.sources), doubtful = doubtfulIds(value?.doubtful, entry.comicIds);
+  const sources = collectionSources(value?.sources), doubtful = doubtfulIds(value?.doubtful, entry.comicIds), notes = cleanNotes(value?.notes, entry.comicIds);
   if (sources.length) entry.sources = sources; else delete entry.sources;
   if (doubtful.length) entry.doubtful = doubtful; else delete entry.doubtful;
+  if (Object.keys(notes).length) entry.notes = notes; else delete entry.notes;
   return entry;
 };
 // Collections deleted here: their id and when, the newest kept.
@@ -47,11 +48,13 @@ const tombstones = value => { const latest = new Map();
 // A comic that changed its identity (moved or converted) keeps its places in collections.
 const swapCollection = (collection, swap) => ({ ...collection, comicIds: [...new Set(collection.comicIds.map(swap))],
   ...(Array.isArray(collection.missing) ? { missing: collection.missing.map(entry => entry.before ? { ...entry, before: swap(entry.before) } : entry) } : {}),
-  ...(Array.isArray(collection.doubtful) ? { doubtful: [...new Set(collection.doubtful.map(swap))] } : {}) });
+  ...(Array.isArray(collection.doubtful) ? { doubtful: [...new Set(collection.doubtful.map(swap))] } : {}),
+  ...(collection.notes && typeof collection.notes === 'object' ? { notes: Object.fromEntries(Object.entries(collection.notes).map(([id, note]) => [swap(id), note])) } : {}) });
 // A comic that left a collection: the missing issues placed before it move to the comic after it.
 const withoutComic = (collection, id) => { const comicIds = collection.comicIds.filter(value => value !== id);
   const doubtful = Array.isArray(collection.doubtful) ? { doubtful: collection.doubtful.filter(value => value !== id) } : {};
-  return collection.ordered ? { ...collection, comicIds, missing: reanchorMissing(collection.missing, collection.comicIds, comicIds), ...doubtful } : { ...collection, comicIds }; };
+  const notes = collection.notes && typeof collection.notes === 'object' ? { notes: Object.fromEntries(Object.entries(collection.notes).filter(([key]) => key !== id)) } : {};
+  return collection.ordered ? { ...collection, comicIds, missing: reanchorMissing(collection.missing, collection.comicIds, comicIds), ...doubtful, ...notes } : { ...collection, comicIds }; };
 const list = (value, max = 64) => Array.isArray(value) ? [...new Set(value.map(v => string(v, 120)).filter(Boolean))].slice(0, max) : [];
 const defaultState = () => ({version: 1, comics: [], progress: {}, retired: {}, collections: [], deletedCollections: [], favorites: [], readLater: [], bookmarks: [], settings: {language: 'en', readerSpread: true, cacheMiB: 64, readingDirection: 'ltr', readerFitMode: 'whole', readerGuided: false, readerGuidedPlus: false, readerReadAloud: false, readerNaturalVoice: false, readerMusic: false, readerSoundEffects: false, readerVoiceSpeed: 1, readerScreenOff: false, readerDescribe: false, readerCropBorders: false, readerReadableBalloons: 'off', readerTranslate: false, readerTranslateTo: '', readerEnlargeBalloons: false, readerBalloonSteps: 'off', readerBalloonPause: 'medium', readerBalloonSpeed: 'normal', readerQuickMenu: false, readerQuickActions: [...QUICK_DEFAULT], readerNavigationSeconds: 3, readerSwipeResistance: 3, readerPageAnimation: 'slide', readerPageDuration: 420, readerBackground: 'black', readerBrightness: 1, readerContrast: 1, spoilers: false}, panels: {}});
 
@@ -503,10 +506,11 @@ export class LibraryStore {
     value.updatedAt = now();
     this.save(); return this.state.collections.find(c => c.id === id);
   }
-  /** He checked an issue of a reading order himself: it is no longer marked as doubtful. */
-  confirmInCollection(id, { comicId = '', missingTitle = '' } = {}) {
+  /** He checked an issue of a reading order (or its reading tip) himself: it is no longer marked as doubtful. */
+  confirmInCollection(id, { comicId = '', missingTitle = '', noteFor = '' } = {}) {
     const value = this.state.collections.find(c => c.id === id); if (!value) throw new Error('Collection not found.');
     let changed = false;
+    if (noteFor && value.notes?.[noteFor]?.doubtful) { value.notes[noteFor] = { ...value.notes[noteFor] }; delete value.notes[noteFor].doubtful; changed = true; }
     if (comicId && Array.isArray(value.doubtful) && value.doubtful.includes(comicId)) {
       value.doubtful = value.doubtful.filter(v => v !== comicId); if (!value.doubtful.length) delete value.doubtful; changed = true;
     }
@@ -549,7 +553,7 @@ export class LibraryStore {
     this.save(); return applied;
   }
   /** A collection in its own reading order (made with the comics assistant): a new one, or the one `id` replaced. */
-  saveOrderedCollection({ id = '', name, comicIds, missing = [], sources = [], doubtful = [] } = {}) {
+  saveOrderedCollection({ id = '', name, comicIds, missing = [], sources = [], doubtful = [], notes = {} } = {}) {
     name = string(name, 160); if (!name) throw new Error('Name your collection.');
     if (!Array.isArray(comicIds)) throw new Error('Choose comics for this collection.');
     const known = new Set(this.state.comics.map(c => c.id)), listed = [...new Set(comicIds.filter(v => idValue(v)))];
@@ -561,7 +565,7 @@ export class LibraryStore {
       value = { id: newId('collection'), name, comicIds: [], createdAt: now() }; this.state.collections.push(value);
     }
     Object.assign(value, { name, comicIds: ids, ordered: true, missing: reanchorMissing(missingIssues(missing), listed, ids), updatedAt: now() });
-    withChecks(value, { sources, doubtful });
+    withChecks(value, { sources, doubtful, notes });
     this.save(); return this.state.collections.find(c => c.id === value.id);
   }
   related(id, limit = 6) {

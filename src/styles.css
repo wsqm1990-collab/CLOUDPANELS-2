@@ -849,6 +849,15 @@ button.doubt-pill:focus-visible{outline:2px solid #f2c14e;outline-offset:2px}
 .order-sources>span{color:var(--lime);font-weight:650}
 .order-sources a{color:var(--text);text-decoration:underline;text-decoration-color:#a6b3c466;text-underline-offset:2px}
 .ai-collection-card .order-sources{margin:6px 0 0}
+/* A collection's reading tip under a big volume ("What to read"). */
+.reading-tip{margin:8px 0 2px;padding:8px 10px;border:1px solid #c5ef6233;border-radius:9px;background:#c5ef620d;min-width:0}
+.comic-info .reading-tip-label{margin:0;font-size:11px;font-weight:700;letter-spacing:.3px;text-transform:uppercase;color:var(--lime,#c5ef62)}
+.comic-info .reading-tip-text{margin:3px 0 0;font-size:12.5px;line-height:1.45;color:var(--text);overflow-wrap:anywhere}
+.reading-tip .reading-tip-open{display:inline-flex;align-items:center;justify-content:flex-start;text-align:left;min-height:32px;margin-top:4px;padding:2px 0;font-size:12.5px;font-weight:650;color:var(--lime,#c5ef62)}
+.reading-tip .doubt-pill{margin-top:6px}
+.ai-collection-note{grid-column:2;font-size:12px;line-height:1.45;color:var(--muted);overflow-wrap:anywhere}
+.ai-collection-note b{color:var(--lime,#c5ef62);font-weight:650}
+.ai-collection-list .ai-collection-note em.doubt-pill{display:inline-flex;margin-left:6px;vertical-align:1px}
 /* Balloon by balloon, by itself: a thin bar under the balloon empties while it is read. */
 .reader-balloon-zoom-timer{position:absolute;height:4px;border-radius:2px;background:#ffffff2e;overflow:hidden;opacity:0;transition:opacity .3s ease;pointer-events:none}
 .reader-balloon-zoom.is-open .reader-balloon-zoom-timer{opacity:1}

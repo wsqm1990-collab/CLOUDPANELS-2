@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collectionItems, nextInCollection, continueInCollection, reanchorMissing, findCollection, proposeCollection, cleanProposal, MAX_ORDER,
+import { collectionItems, cleanNote, nextInCollection, continueInCollection, reanchorMissing, findCollection, proposeCollection, cleanProposal, MAX_ORDER,
   nextInListedCollection, readingThrough, throughFromText, keepThrough, MAX_THROUGH } from '../src/collection-order.js';
 import { sortComics } from '../src/app-helpers.js';
 import { LibraryStore } from '../src/store.js';
@@ -111,7 +111,7 @@ test('a proposed collection is checked against the library', () => {
   const collections = [{ id: 'col-1', name: 'Guerra Civil', comicIds: ['id-a'] }];
   const ok = proposeCollection({ name: '  Civil War — reading order ', order: [{ missing: 'Prologue' }, { ref: 'c2' }, { ref: '[[c1]]' }, { missing: 'Front Line #1' }, { ref: 'c3' }, { ref: 'c2' }, { missing: 'Epilogue' }] }, { byRef, comicsById: comics, collections });
   assert.deepEqual(ok.proposal, { name: 'Civil War — reading order', comicIds: ['id-b', 'id-a', 'id-c'],
-    missing: [{ title: 'Prologue', before: 'id-b' }, { title: 'Front Line #1', before: 'id-c' }, { title: 'Epilogue', before: '' }], replaceId: '', replaceName: '', repeated: ['c2'], sources: [], doubtful: [] });
+    missing: [{ title: 'Prologue', before: 'id-b' }, { title: 'Front Line #1', before: 'id-c' }, { title: 'Epilogue', before: '' }], replaceId: '', replaceName: '', repeated: ['c2'], sources: [], doubtful: [], notes: {} });
   assert.match(proposeCollection({ name: 'X', order: [{ ref: 'c1' }, { ref: 'c77' }, { ref: 'c9' }] }, { byRef, comicsById: comics, collections }).error, /c77, c9/, 'codes not in the library');
   assert.match(proposeCollection({ name: 'guerra civil', order: [{ ref: 'c1' }] }, { byRef, comicsById: comics, collections }).error, /replace: "Guerra Civil"/, 'the same name: asked to say it replaces');
   const replace = proposeCollection({ name: 'Guerra Civil', replace: 'GUERRA CIVIL', order: [{ ref: 'c3' }, { ref: 'c1' }] }, { byRef, comicsById: comics, collections });
@@ -125,7 +125,7 @@ test('a proposed collection is checked against the library', () => {
 
 test('a proposal kept with the chat is checked again when it comes back', () => {
   assert.deepEqual(cleanProposal({ name: 'A', comicIds: ['x', 'x', 7, 'y'], missing: [{ title: 'M', before: 'y' }, { title: '' }], state: 'created', collectionId: 'col', replaceId: '', extra: 'dropped' }),
-    { name: 'A', comicIds: ['x', 'y'], missing: [{ title: 'M', before: 'y' }], replaceId: '', replaceName: '', state: 'created', collectionId: 'col', sources: [], doubtful: [] });
+    { name: 'A', comicIds: ['x', 'y'], missing: [{ title: 'M', before: 'y' }], replaceId: '', replaceName: '', state: 'created', collectionId: 'col', sources: [], doubtful: [], notes: {} });
   // Sources and doubts come back too (only real web addresses, only comics it holds).
   const back = cleanProposal({ name: 'B', comicIds: ['x', 'y'], missing: [{ title: 'M', before: 'y', doubtful: true }], doubtful: ['y', 'z'],
     sources: [{ title: 'CMRO', url: 'https://cmro.travis-starnes.com/reading_order.php?ro=1' }, { title: 'Bad', url: 'javascript:alert(1)' }, { url: 'http://comicbookherald.com/x' }] });
@@ -198,6 +198,39 @@ test('a checked reading order keeps its sources and its doubtful issues: proposa
   assert.equal(s.state.collections.find(c => c.id === made.id).doubtful, undefined);
   const plain = s.saveOrderedCollection({ id: made.id, name: 'Secret Wars', comicIds: ['id-a'], missing: [] });
   assert.equal(plain.sources, undefined); assert.equal(plain.doubtful, undefined);
+});
+
+test('reading tips for big volumes: proposal, library, a moved file, a backup, a confirmation', () => {
+  const comics = byId([comic('id-a'), comic('id-b'), comic('id-c')]);
+  const byRef = new Map([['c1', 'id-a'], ['c2', 'id-b'], ['c3', 'id-c']]);
+  const { proposal } = proposeCollection({ name: 'Days of Future Past', order: [
+    { ref: 'c1', note: '  Só os capítulos 8 a 12 (Uncanny X-Men #141 a #145).\n O resto são outras histórias. ', chapter: '8', page: 186 },
+    { ref: 'c2', note: 'Leia inteira.', page: 0, noteSure: false },
+    { ref: 'c3', note: '   ', chapter: '2', page: 30 },
+    { missing: 'Uncanny X-Men #146', note: 'ignored for missing issues' }] }, { byRef, comicsById: comics });
+  assert.deepEqual(proposal.notes, {
+    'id-a': { text: 'Só os capítulos 8 a 12 (Uncanny X-Men #141 a #145). O resto são outras histórias.', chapter: '8', page: 186 },
+    'id-b': { text: 'Leia inteira.', doubtful: true } }, 'a page must be 1 or more; an empty tip is no tip');
+  assert.equal(cleanNote({ text: 'x'.repeat(400) }).text.length, 300);
+  assert.equal(cleanNote({ text: 'ok', page: 3.5 }).page, undefined);
+  const storage = memory(), s = new LibraryStore({ storage });
+  s.upsertComics([comic('id-a'), comic('id-b'), comic('id-c')]);
+  const made = s.saveOrderedCollection({ name: proposal.name, comicIds: proposal.comicIds, missing: proposal.missing, notes: { ...proposal.notes, 'not-here': { text: 'x' } } });
+  assert.deepEqual(made.notes, proposal.notes, 'only for comics it holds');
+  assert.deepEqual(collectionItems(made, new Map([['id-a', comic('id-a')], ['id-b', comic('id-b')], ['id-c', comic('id-c')]])).map(item => item.note?.page ?? item.note?.text ?? null), [186, 'Leia inteira.', null, null]);
+  const restored = new LibraryStore({ storage: memory() }); restored.importBackup(s.exportBackup());
+  assert.deepEqual(restored.state.collections.find(c => c.id === made.id).notes, proposal.notes, 'kept in a backup');
+  // The tip follows a file moved in MEGA.
+  s.reconcileLibrary([{ prefix: 'Marvel', comics: [{ ...comic('id-a'), id: 'id-a2', path: 'Marvel/Moved' }, comic('id-b'), comic('id-c')] }]);
+  assert.deepEqual(Object.keys(s.state.collections.find(c => c.id === made.id).notes).sort(), ['id-a2', 'id-b']);
+  // He confirms the doubtful tip; the comic leaving the collection takes its tip.
+  assert.equal(s.confirmInCollection(made.id, { noteFor: 'id-b' }), true);
+  assert.deepEqual(s.state.collections.find(c => c.id === made.id).notes['id-b'], { text: 'Leia inteira.' });
+  assert.equal(s.confirmInCollection(made.id, { noteFor: 'id-b' }), false, 'nothing left to confirm');
+  s.setCollectionComics(made.id, ['id-b', 'id-c']);
+  assert.deepEqual(Object.keys(s.state.collections.find(c => c.id === made.id).notes), ['id-b']);
+  s.setCollectionComics(made.id, ['id-c']);
+  assert.equal(s.state.collections.find(c => c.id === made.id).notes, undefined, 'no tips left: none kept');
 });
 
 test('a backup with a broken reading-order collection is cleaned, not lost', () => {

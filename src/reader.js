@@ -585,6 +585,11 @@ function applyComicInfo(book, xml) {
     const text = document.getElementsByTagName(tag)[0]?.textContent?.trim();
     if (text) book.metadata[field] = text.slice(0, field === 'summary' ? 4000 : 1000);
   }
+  // Chapter bookmarks a catalogue program wrote (<Page Image="40" Bookmark="Uncanny X-Men #142"/>; 0 = the first page).
+  const bookmarks = [...document.getElementsByTagName('Page')].slice(0, 5000)
+    .map(page => ({ page: Number(page.getAttribute('Image')), label: (page.getAttribute('Bookmark') || '').trim().slice(0, 120) }))
+    .filter(mark => Number.isInteger(mark.page) && mark.page >= 0 && mark.label).slice(0, 500);
+  if (bookmarks.length) book.metadata.bookmarks = bookmarks;
 }
 
 async function pdfComic(source, read, signal, closed, onProgress) {

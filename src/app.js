@@ -8,6 +8,7 @@ import {createCloudSync, syncReadingPositions, readingSyncDue} from './cloud-syn
 import {reportPdf, reportLines} from './report-pdf.js';
 import {OfflineLibrary} from './offline.js';
 import {lastRead, keepList, autoOfflinePlan} from './auto-offline.js';
+import {chapterStarts} from './chapters.js';
 import {streamToCbz,verifyCbz} from './convert.js';
 import {clearArchiveListings, openComic as openComicFile} from './reader.js';
 import {aloudEvents,interruptedListening,noteAloud} from './aloud-log.js';
@@ -65,9 +66,9 @@ Object.assign(copy.en,{megaConnecting:'Connecting to MEGA… the story opens in 
 Object.assign(copy['pt-BR'],{megaConnecting:'Conectando ao MEGA… a história abre em instantes.',resumeListening:'O celular fechou o CloudPanels enquanto ele lia em voz alta. Esta é a mesma página: toque em Ouvir para continuar.'});
 Object.assign(copy.es,{megaConnecting:'Conectando con MEGA… la historia se abre enseguida.',resumeListening:'El teléfono cerró CloudPanels mientras leía en voz alta. Esta es la misma página: toca Escuchar para seguir.'});
 // Reading-order collections (made with the comics assistant).
-Object.assign(copy.en,{orderCount:'{count} stories in reading order',orderMissing:'{count} not in your library',notInLibrary:'Not in your library',orderStart:'Start · #{n} {title}',orderContinue:'Continue · #{n} {title}',orderDone:'Everything here is read ✓',orderHint:'Opened from here, each comic goes on to the next one in this collection.',tidyTitle:'Organize MEGA',tidyDetail:'See the comics you already read that are still outside your read folder. Nothing is changed in MEGA.',tidyOpen:'See the list',tidySubtitle:'Only a list: you move the comics in MEGA yourself, whenever you like.',tidyReadFolder:'Read folder',tidyAuto:'Automatic (Read, Lidos…)',tidyNoReadFolder:'No folder named for read comics (like “Read” or “Lidos”) was found, so everything you finished is listed. You can choose one above once it exists.',tidySummary:'{count} read comics in {folders} folders',tidyWholeCount:'{count} folders read whole',tidyEmpty:'All tidy: every comic you finished is already in the read folder.',tidyReadOf:'{read} of {total} read',tidyWhole:'all read — you can move the whole folder',tidyWholeShort:'all read',tidyRoot:'MEGA main folder',tidyAfter:'After moving them in MEGA, tap “{refresh}” (in Settings) and this list updates. Your reading places go with the comics.',tidySend:'Send as PDF',tidyCopy:'Copy list',tidyCopied:'List copied.',tidySaved:'List saved as a PDF.',tidyMailBody:'The comics already read that are still outside the read folder in MEGA.',tidyFile:'organize-MEGA',orderChecked:'Checked in:',orderToCheck:'{count} to check',toCheck:'to check',toCheckTitle:'Item to check',toCheckText:'The sources the AI read did not confirm this item in this place of the order (or they disagreed). If you checked it and it is right, mark it as checked.',confirmChecked:'Mark as checked',checkedToast:'Marked as checked.',orderEyebrow:'Reading order'});
-Object.assign(copy['pt-BR'],{orderCount:'{count} histórias na ordem de leitura',orderMissing:'{count} fora da sua biblioteca',notInLibrary:'Não está na sua biblioteca',orderStart:'Começar · #{n} {title}',orderContinue:'Continuar · #{n} {title}',orderDone:'Tudo daqui já foi lido ✓',orderHint:'Abrindo daqui, cada quadrinho segue para o próximo desta coleção.',tidyTitle:'Organizar o MEGA',tidyDetail:'Veja as revistas que você já leu e que ainda estão fora da sua pasta de lidos. Nada é mudado no MEGA.',tidyOpen:'Ver a lista',tidySubtitle:'É só uma lista: você move as revistas no MEGA quando quiser.',tidyReadFolder:'Pasta de lidos',tidyAuto:'Automática (Lidos, Lidas, Read…)',tidyNoReadFolder:'Não achei pasta com nome de lidos (como “Lidos” ou “Lidas”), então aparece tudo o que você terminou. Quando ela existir, dá para escolher acima.',tidySummary:'{count} revistas lidas em {folders} pastas',tidyWholeCount:'{count} pastas lidas inteiras',tidyEmpty:'Tudo em ordem: todas as revistas que você terminou já estão na pasta de lidos.',tidyReadOf:'{read} de {total} lidas',tidyWhole:'toda lida — dá para mover a pasta inteira',tidyWholeShort:'toda lida',tidyRoot:'Pasta principal do MEGA',tidyAfter:'Depois de mover no MEGA, toque em “{refresh}” (nos Ajustes) e a lista se atualiza. O ponto de leitura vai junto com as revistas.',tidySend:'Enviar em PDF',tidyCopy:'Copiar lista',tidyCopied:'Lista copiada.',tidySaved:'Lista salva em PDF.',tidyMailBody:'As revistas já lidas que ainda estão fora da pasta de lidos no MEGA.',tidyFile:'organizar-MEGA',orderChecked:'Conferida em:',orderToCheck:'{count} a conferir',toCheck:'a conferir',toCheckTitle:'Item a conferir',toCheckText:'As fontes que a IA consultou não confirmaram este item neste lugar da ordem (ou discordaram entre si). Se você conferiu e está certo, marque como conferido.',confirmChecked:'Marcar como conferido',checkedToast:'Marcado como conferido.',orderEyebrow:'Ordem de leitura'});
-Object.assign(copy.es,{orderCount:'{count} historias en orden de lectura',orderMissing:'{count} fuera de tu biblioteca',notInLibrary:'No está en tu biblioteca',orderStart:'Empezar · #{n} {title}',orderContinue:'Seguir · #{n} {title}',orderDone:'Todo lo de aquí ya está leído ✓',orderHint:'Abriendo desde aquí, cada cómic sigue con el siguiente de esta colección.',tidyTitle:'Organizar MEGA',tidyDetail:'Mira los cómics que ya leíste y que siguen fuera de tu carpeta de leídos. No se cambia nada en MEGA.',tidyOpen:'Ver la lista',tidySubtitle:'Es solo una lista: mueves los cómics en MEGA cuando quieras.',tidyReadFolder:'Carpeta de leídos',tidyAuto:'Automática (Leídos, Read…)',tidyNoReadFolder:'No encontré una carpeta con nombre de leídos (como “Leídos” o “Read”), así que aparece todo lo que terminaste. Cuando exista, puedes elegirla arriba.',tidySummary:'{count} cómics leídos en {folders} carpetas',tidyWholeCount:'{count} carpetas leídas enteras',tidyEmpty:'Todo en orden: todos los cómics que terminaste ya están en la carpeta de leídos.',tidyReadOf:'{read} de {total} leídos',tidyWhole:'toda leída — puedes mover la carpeta entera',tidyWholeShort:'toda leída',tidyRoot:'Carpeta principal de MEGA',tidyAfter:'Después de moverlos en MEGA, toca “{refresh}” (en Ajustes) y la lista se actualiza. El punto de lectura va con los cómics.',tidySend:'Enviar en PDF',tidyCopy:'Copiar lista',tidyCopied:'Lista copiada.',tidySaved:'Lista guardada en PDF.',tidyMailBody:'Los cómics ya leídos que siguen fuera de la carpeta de leídos en MEGA.',tidyFile:'organizar-MEGA',orderChecked:'Verificada en:',orderToCheck:'{count} por verificar',toCheck:'por verificar',toCheckTitle:'Elemento por verificar',toCheckText:'Las fuentes que consultó la IA no confirmaron este elemento en este lugar del orden (o no coincidieron). Si lo verificaste y es correcto, márcalo como verificado.',confirmChecked:'Marcar como verificado',checkedToast:'Marcado como verificado.',orderEyebrow:'Orden de lectura'});
+Object.assign(copy.en,{orderCount:'{count} stories in reading order',orderMissing:'{count} not in your library',notInLibrary:'Not in your library',orderStart:'Start · #{n} {title}',orderContinue:'Continue · #{n} {title}',orderDone:'Everything here is read ✓',orderHint:'Opened from here, each comic goes on to the next one in this collection.',tidyTitle:'Organize MEGA',tidyDetail:'See the comics you already read that are still outside your read folder. Nothing is changed in MEGA.',tidyOpen:'See the list',tidySubtitle:'Only a list: you move the comics in MEGA yourself, whenever you like.',tidyReadFolder:'Read folder',tidyAuto:'Automatic (Read, Lidos…)',tidyNoReadFolder:'No folder named for read comics (like “Read” or “Lidos”) was found, so everything you finished is listed. You can choose one above once it exists.',tidySummary:'{count} read comics in {folders} folders',tidyWholeCount:'{count} folders read whole',tidyEmpty:'All tidy: every comic you finished is already in the read folder.',tidyReadOf:'{read} of {total} read',tidyWhole:'all read — you can move the whole folder',tidyWholeShort:'all read',tidyRoot:'MEGA main folder',tidyAfter:'After moving them in MEGA, tap “{refresh}” (in Settings) and this list updates. Your reading places go with the comics.',tidySend:'Send as PDF',tidyCopy:'Copy list',tidyCopied:'List copied.',tidySaved:'List saved as a PDF.',tidyMailBody:'The comics already read that are still outside the read folder in MEGA.',tidyFile:'organize-MEGA',whatToRead:'What to read',tipChapterPage:'chapter {chapter} · p. {page}',tipPage:'p. {page}',openAtChapter:'Open at chapter {chapter} · p. {page}',openAtPage:'Open at p. {page}',tipCheckText:'The AI was not sure which chapters of this volume belong to this order. If you checked and it is right, mark it as checked.',orderChecked:'Checked in:',orderToCheck:'{count} to check',toCheck:'to check',toCheckTitle:'Item to check',toCheckText:'The sources the AI read did not confirm this item in this place of the order (or they disagreed). If you checked it and it is right, mark it as checked.',confirmChecked:'Mark as checked',checkedToast:'Marked as checked.',orderEyebrow:'Reading order'});
+Object.assign(copy['pt-BR'],{orderCount:'{count} histórias na ordem de leitura',orderMissing:'{count} fora da sua biblioteca',notInLibrary:'Não está na sua biblioteca',orderStart:'Começar · #{n} {title}',orderContinue:'Continuar · #{n} {title}',orderDone:'Tudo daqui já foi lido ✓',orderHint:'Abrindo daqui, cada quadrinho segue para o próximo desta coleção.',tidyTitle:'Organizar o MEGA',tidyDetail:'Veja as revistas que você já leu e que ainda estão fora da sua pasta de lidos. Nada é mudado no MEGA.',tidyOpen:'Ver a lista',tidySubtitle:'É só uma lista: você move as revistas no MEGA quando quiser.',tidyReadFolder:'Pasta de lidos',tidyAuto:'Automática (Lidos, Lidas, Read…)',tidyNoReadFolder:'Não achei pasta com nome de lidos (como “Lidos” ou “Lidas”), então aparece tudo o que você terminou. Quando ela existir, dá para escolher acima.',tidySummary:'{count} revistas lidas em {folders} pastas',tidyWholeCount:'{count} pastas lidas inteiras',tidyEmpty:'Tudo em ordem: todas as revistas que você terminou já estão na pasta de lidos.',tidyReadOf:'{read} de {total} lidas',tidyWhole:'toda lida — dá para mover a pasta inteira',tidyWholeShort:'toda lida',tidyRoot:'Pasta principal do MEGA',tidyAfter:'Depois de mover no MEGA, toque em “{refresh}” (nos Ajustes) e a lista se atualiza. O ponto de leitura vai junto com as revistas.',tidySend:'Enviar em PDF',tidyCopy:'Copiar lista',tidyCopied:'Lista copiada.',tidySaved:'Lista salva em PDF.',tidyMailBody:'As revistas já lidas que ainda estão fora da pasta de lidos no MEGA.',tidyFile:'organizar-MEGA',whatToRead:'O que ler',tipChapterPage:'capítulo {chapter} · pág. {page}',tipPage:'pág. {page}',openAtChapter:'Abrir no capítulo {chapter} · pág. {page}',openAtPage:'Abrir na pág. {page}',tipCheckText:'A IA não teve certeza de quais capítulos deste volume fazem parte desta ordem. Se você conferiu e está certo, marque como conferido.',orderChecked:'Conferida em:',orderToCheck:'{count} a conferir',toCheck:'a conferir',toCheckTitle:'Item a conferir',toCheckText:'As fontes que a IA consultou não confirmaram este item neste lugar da ordem (ou discordaram entre si). Se você conferiu e está certo, marque como conferido.',confirmChecked:'Marcar como conferido',checkedToast:'Marcado como conferido.',orderEyebrow:'Ordem de leitura'});
+Object.assign(copy.es,{orderCount:'{count} historias en orden de lectura',orderMissing:'{count} fuera de tu biblioteca',notInLibrary:'No está en tu biblioteca',orderStart:'Empezar · #{n} {title}',orderContinue:'Seguir · #{n} {title}',orderDone:'Todo lo de aquí ya está leído ✓',orderHint:'Abriendo desde aquí, cada cómic sigue con el siguiente de esta colección.',tidyTitle:'Organizar MEGA',tidyDetail:'Mira los cómics que ya leíste y que siguen fuera de tu carpeta de leídos. No se cambia nada en MEGA.',tidyOpen:'Ver la lista',tidySubtitle:'Es solo una lista: mueves los cómics en MEGA cuando quieras.',tidyReadFolder:'Carpeta de leídos',tidyAuto:'Automática (Leídos, Read…)',tidyNoReadFolder:'No encontré una carpeta con nombre de leídos (como “Leídos” o “Read”), así que aparece todo lo que terminaste. Cuando exista, puedes elegirla arriba.',tidySummary:'{count} cómics leídos en {folders} carpetas',tidyWholeCount:'{count} carpetas leídas enteras',tidyEmpty:'Todo en orden: todos los cómics que terminaste ya están en la carpeta de leídos.',tidyReadOf:'{read} de {total} leídos',tidyWhole:'toda leída — puedes mover la carpeta entera',tidyWholeShort:'toda leída',tidyRoot:'Carpeta principal de MEGA',tidyAfter:'Después de moverlos en MEGA, toca “{refresh}” (en Ajustes) y la lista se actualiza. El punto de lectura va con los cómics.',tidySend:'Enviar en PDF',tidyCopy:'Copiar lista',tidyCopied:'Lista copiada.',tidySaved:'Lista guardada en PDF.',tidyMailBody:'Los cómics ya leídos que siguen fuera de la carpeta de leídos en MEGA.',tidyFile:'organizar-MEGA',whatToRead:'Qué leer',tipChapterPage:'capítulo {chapter} · pág. {page}',tipPage:'pág. {page}',openAtChapter:'Abrir en el capítulo {chapter} · pág. {page}',openAtPage:'Abrir en la pág. {page}',tipCheckText:'La IA no estaba segura de qué capítulos de este volumen forman parte de este orden. Si lo verificaste y es correcto, márcalo como verificado.',orderChecked:'Verificada en:',orderToCheck:'{count} por verificar',toCheck:'por verificar',toCheckTitle:'Elemento por verificar',toCheckText:'Las fuentes que consultó la IA no confirmaron este elemento en este lugar del orden (o no coincidieron). Si lo verificaste y es correcto, márcalo como verificado.',confirmChecked:'Marcar como verificado',checkedToast:'Marcado como verificado.',orderEyebrow:'Orden de lectura'});
 // ---- Diagnostics: a small local log of errors the user can copy and send ----
 const DIAG_KEY='cloudpanels-diagnostics-v1';
 function scrub(text,limit=600){return String(text||'').replace(/sk-ant-[A-Za-z0-9_\-]+/g,'[key]').replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,'[email]').replace(/https?:\/\/[^\s"')]+/g,u=>u.split('?')[0].replace(/\/[^/]{24,}/g,'/[id]')).slice(0,limit);}
@@ -867,7 +868,7 @@ function appendComicList(comics) {
   if(comics.length>shown.length)main.append(element('div',{style:'display:flex;justify-content:center;margin-top:30px'},action(t('loadMore')+' · '+shown.length+' / '+comics.length,()=>{visibleCount+=60;render();})));
 }
 function comicGrid(comics) { return element('div',{class:'library-grid'},comics.map(comic=>comicCard(comic))); }
-function comicCard(comic,{position,toCheck}={}) {
+function comicCard(comic,{position,toCheck,tip}={}) {
   const metadata=comic.metadata,progress=store.state.progress[comic.id],status=statusOf(comic,store.state.progress);
   const palettes=['linear-gradient(145deg,#31434e,#172537)','linear-gradient(145deg,#3e4933,#202f2b)','linear-gradient(145deg,#493b4a,#252438)','linear-gradient(145deg,#514635,#272937)'];
   let hash=0;for(const char of comic.id)hash=(hash*31+char.charCodeAt(0))>>>0;
@@ -884,6 +885,7 @@ function comicCard(comic,{position,toCheck}={}) {
   const caption=[metadata.publisher,metadata.issue?'#'+metadata.issue:''].filter(Boolean).join(' · ')||formatBytes(comic.size);
   const info=element('div',{class:'comic-info'},title,element('p',{class:'comic-meta',text:caption}));
   if(toCheck&&!selectionMode)info.append(doubtPill(toCheck));
+  if(tip&&!selectionMode)info.append(readingTip(comic,tip));
   const flags=element('div',{class:'comic-flags'});
   if((store.state.favorites||[]).includes(comic.id))flags.append(element('span',{class:'comic-flag',title:t('favorites'),'aria-label':t('favorites')},shelfIcon('favorites')));
   if((store.state.readLater||[]).includes(comic.id))flags.append(element('span',{class:'comic-flag',title:t('readLater'),'aria-label':t('readLater')},shelfIcon('readLater')));
@@ -942,7 +944,8 @@ async function comicDetails(id){
   if(comic.source==='mega'&&!offline.has(comic.id)&&!mega.connected&&!await megaReady())throw new Error(t('reconnect'));
   const opened=await openComicFile(await resolveSource(comic));
   try{
-    const found={...(opened.metadata||{})},metadata=comic.metadata||{},additions={};
+    const found={...(opened.metadata||{}),pages:opened.pageCount||0,chapters:chapterStarts(opened.metadata?.pageNames,opened.metadata?.bookmarks)},metadata=comic.metadata||{},additions={};
+    delete found.pageNames;delete found.bookmarks;
     for(const name of ['series','publisher','volume','issue','year'])if(!metadata[name]&&found[name])additions[name]=found[name];
     if(!metadata.characters?.length&&found.characters)additions.characters=String(found.characters).split(/[,;]/).map(v=>v.trim()).filter(Boolean);
     if(Object.keys(additions).length)store.updateComic(id,additions);
@@ -975,7 +978,7 @@ function nextComicIn(current,through){
 // A collection made by hand goes on in the order its screen lists it (by title
 // when listed by date: that order changes as comics are read).
 const listedSort=()=>['title','issue'].includes(filters.sort)?filters.sort:'title';
-async function openComic(comic) {
+async function openComic(comic,{atPage=null}={}) {
   if(opening)return;
   const shown=view==='collections'&&selectedCollection||'';
   if(!readable.has(comic.format)){toast(t('unsupported'));return;}
@@ -989,7 +992,7 @@ async function openComic(comic) {
     readingComicId=comic.id;
     readingCollectionId=readingThrough(comic.id,{shown,kept:readThrough,collections:store.state.collections,progress:store.state.progress});
     keepReadingThrough(comic.id,readingCollectionId);
-    await reader.open(store.state.comics.find(c=>c.id===comic.id)||comic,source);
+    await reader.open(store.state.comics.find(c=>c.id===comic.id)||comic,source,Number.isInteger(atPage)?{atPage}:{});
   }catch(error){diag('open-comic',error,{format:comic?.format,size:comic?.size});const message=publicError(error,t('connectionError'));if(message)toast(message);}
   finally{opening=false;refreshHeader();if(!document.querySelector('#reader').open){covers.setForegroundBusy(false);mainDirty=true;queueMainRefresh();}}
 }
@@ -1111,7 +1114,8 @@ function renderOrderedCollection(collection){
   const shown=matching?items.filter(item=>item.type==='comic'&&matching.has(item.comic.id)):items,visible=shown.slice(0,visibleCount);
   if(!shown.length){main.append(empty(t('noMatches'),t('changeFilters'),[action(t('clearFilters'),resetFilters)]));return;}
   const toCheck=item=>item.doubtful?()=>confirmChecked(collection.id,item.type==='comic'?{comicId:item.comic.id}:{missingTitle:item.title}):null;
-  main.append(element('div',{class:'library-grid order-grid'},visible.map(item=>item.type==='comic'?comicCard(item.comic,{position:item.position,toCheck:toCheck(item)}):missingCard(item,toCheck(item)))));
+  const tip=item=>item.note?{...item.note,confirm:item.note.doubtful?()=>confirmChecked(collection.id,{noteFor:item.comic.id},'tipCheckText'):null}:null;
+  main.append(element('div',{class:'library-grid order-grid'},visible.map(item=>item.type==='comic'?comicCard(item.comic,{position:item.position,toCheck:toCheck(item),tip:tip(item)}):missingCard(item,toCheck(item)))));
   if(shown.length>visible.length)main.append(element('div',{style:'display:flex;justify-content:center;margin-top:30px'},action(t('loadMore')+' · '+visible.length+' / '+shown.length,()=>{visibleCount+=60;render();})));
 }
 function missingCard(item,toCheck){
@@ -1122,11 +1126,21 @@ function missingCard(item,toCheck){
 // An item of a reading order its sources did not confirm: a small mark he can
 // tap to read why, and to say he checked it himself.
 function doubtPill(onTap){return action('? '+t('toCheck'),onTap,'doubt-pill',{'data-to-check':'','aria-label':t('toCheckTitle')});}
-function confirmChecked(collectionId,item){
+function confirmChecked(collectionId,item,why='toCheckText'){
   const {body}=openModal(t('toCheckTitle'));
-  body.append(text(t('toCheckText')),element('div',{class:'row'},
+  body.append(text(t(why)),element('div',{class:'row'},
     action(t('confirmChecked'),()=>{try{if(store.confirmInCollection(collectionId,item)){scheduleSync();collectionsChanged();toast(t('checkedToast'));}}catch(error){toast(publicError(error,t('storageError')));}closeModal();render();},'button primary',{'data-confirm-checked':''}),
     action(t('cancel'),closeModal,'button ghost')));
+}
+// A collection's reading tip under a big volume (an omnibus, a TPB): what to
+// read of it; where the file says where its chapters start, a button that
+// opens it right there (through the collection, so the next comic follows it).
+const tipPlace=note=>note.chapter?t('tipChapterPage',{chapter:note.chapter,page:note.page}):t('tipPage',{page:note.page});
+function readingTip(comic,note){
+  const box=element('div',{class:'reading-tip','data-reading-tip':''},element('p',{class:'reading-tip-label',text:t('whatToRead')}),element('p',{class:'reading-tip-text',text:note.text}));
+  if(note.page)box.append(action('▶ '+(note.chapter?t('openAtChapter',{chapter:note.chapter,page:note.page}):t('openAtPage',{page:note.page})),()=>void openComic(comic,{atPage:note.page-1}),'text-button reading-tip-open',{'data-tip-open':String(note.page)}));
+  if(note.confirm)box.append(doubtPill(note.confirm));
+  return box;
 }
 // Where a reading order was checked: the pages, each opening in the browser.
 function sourcesLine(sources){
@@ -1273,12 +1287,13 @@ function forHistory(message){
 function proposalCards(message){return (message.proposals||[]).map(proposal=>proposalCard(message,proposal));}
 function proposalCard(message,proposal){
   const L=aiText(),comicsById=new Map(store.state.comics.map(c=>[c.id,c]));
-  const items=collectionItems({comicIds:proposal.comicIds,missing:proposal.missing,doubtful:proposal.doubtful},comicsById);
+  const items=collectionItems({comicIds:proposal.comicIds,missing:proposal.missing,doubtful:proposal.doubtful,notes:proposal.notes},comicsById);
   const comicCount=items.filter(item=>item.type==='comic').length,missingCount=items.length-comicCount,unsureCount=items.filter(item=>item.doubtful).length;
   const target=proposal.replaceId?store.state.collections.find(c=>c.id===proposal.replaceId):null,updating=Boolean(target);
   const row=item=>element('li',{class:item.type==='missing'?'is-missing':'','data-doubtful':item.doubtful?'':null},element('span',{class:'ai-collection-n',text:String(item.position)}),
     element('span',{class:'ai-collection-name',text:item.type==='comic'?(item.comic.metadata.title||item.comic.name):item.title}),
-    item.type==='missing'||item.doubtful?element('span',{class:'ai-collection-tags'},item.type==='missing'?element('em',{text:L.notInLibrary}):null,item.doubtful?element('em',{class:'doubt-pill',text:'? '+t('toCheck')}):null):null);
+    item.type==='missing'||item.doubtful?element('span',{class:'ai-collection-tags'},item.type==='missing'?element('em',{text:L.notInLibrary}):null,item.doubtful?element('em',{class:'doubt-pill',text:'? '+t('toCheck')}):null):null,
+    item.note?element('span',{class:'ai-collection-note','data-reading-tip':''},element('b',{text:t('whatToRead')+': '}),item.note.text,item.note.page?` (${tipPlace(item.note)})`:'',item.note.doubtful?element('em',{class:'doubt-pill',text:'? '+t('toCheck')}):null):null);
   const list=element('ol',{class:'ai-collection-list'},items.slice(0,5).map(row));
   const more=items.length>5?action(L.seeOrder.replace('{count}',items.length),()=>{list.replaceChildren(...items.map(row));more.remove();},'text-button ai-collection-more'):null;
   const actions=element('div',{class:'ai-collection-actions row'});
@@ -1289,7 +1304,7 @@ function proposalCard(message,proposal){
   function settle(state,collectionId=''){proposal.state=state;if(collectionId)proposal.collectionId=collectionId;assistantStore.saveChat(aiChat);draw();}
   function confirm(){
     try{
-      const saved=store.saveOrderedCollection({id:target?target.id:'',name:proposal.name,comicIds:proposal.comicIds,missing:proposal.missing,sources:proposal.sources||[],doubtful:proposal.doubtful||[]});
+      const saved=store.saveOrderedCollection({id:target?target.id:'',name:proposal.name,comicIds:proposal.comicIds,missing:proposal.missing,sources:proposal.sources||[],doubtful:proposal.doubtful||[],notes:proposal.notes||{}});
       if(store.lastError){toast(t('storageError'));return;}
       settle(target?'updated':'created',saved.id);scheduleSync();collectionsChanged();toast(target?L.updatedToast:L.createdToast);
     }catch(error){toast(publicError(error,t('storageError')));}

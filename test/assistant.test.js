@@ -186,7 +186,7 @@ test('the chat keeps the proposed collections with their answer, checked when th
       { role: 'assistant', text: 'Plain answer.' }]);
     const loaded = assistantStore.loadChat();
     assert.deepEqual(loaded[0], { role: 'user', text: 'Make Saga 7' });
-    assert.deepEqual(loaded[1].proposals, [{ name: 'Saga 7', comicIds: ['a', 'b'], missing: [{ title: 'M', before: 'b' }], replaceId: '', replaceName: '', state: 'created', collectionId: 'col-9', sources: [], doubtful: [] }]);
+    assert.deepEqual(loaded[1].proposals, [{ name: 'Saga 7', comicIds: ['a', 'b'], missing: [{ title: 'M', before: 'b' }], replaceId: '', replaceName: '', state: 'created', collectionId: 'col-9', sources: [], doubtful: [], notes: {} }]);
     assert.deepEqual(loaded[2], { role: 'assistant', text: 'Plain answer.' });
   } finally { globalThis.localStorage = previous; }
 });
@@ -226,17 +226,17 @@ test('the details file inside comics is read for the AI, three at a time, with a
   const readDetails = async id => {
     asked.push(id); running++; most = Math.max(most, running);
     await new Promise(resolve => setTimeout(resolve, 5)); running--;
-    if (id === 'mega:f7n1') return { series: 'Series 7', volume: '2015', issue: '1', year: '2015', publisher: 'Marvel' };
-    if (id === 'mega:f7n2') return {};
+    if (id === 'mega:f7n1') return { series: 'Series 7', volume: '2015', issue: '1', year: '2015', publisher: 'Marvel', pages: 640, chapters: [{ page: 1, label: 'Uncanny X-Men 141' }, { page: 25, label: 'Uncanny X-Men 142' }] };
+    if (id === 'mega:f7n2') return { pages: 412 };
     if (id === 'mega:f1n1') return null;
     throw new Error('MEGA desconectado');
   };
   const tools = comicDetailsTools(index, { readDetails });
   const refs = ['mega:f7n1', 'mega:f7n2', 'mega:f1n1', 'mega:f1n2', 'mega:f2n1'].map(refOf);
-  const out = (await tools.read_comic_details.run({ refs: [...refs, 'c999999', `[[${refs[0]}]]`] })).split('\n');
-  assert.equal(out.length, 6, 'one line each, the repeated one once');
-  assert.match(out[0], /Série: Series 7; Volume: 2015; Número: 1; Ano: 2015; Editora: Marvel/);
-  assert.match(out[1], /não tem ficha ComicInfo/); assert.match(out[2], /só arquivos CBZ/);
+  const out = (await tools.read_comic_details.run({ refs: [...refs, 'c999999', `[[${refs[0]}]]`] })).split(/\n(?=\[\[|c\d)/);
+  assert.equal(out.length, 6, 'one entry each, the repeated one once');
+  assert.match(out[0], /Série: Series 7; Volume: 2015; Número: 1; Ano: 2015; Editora: Marvel; Páginas: 640\n   Capítulos \(página onde começa\): 1\) pág\. 1 — Uncanny X-Men 141; 2\) pág\. 25 — Uncanny X-Men 142$/);
+  assert.match(out[1], /sem ficha ComicInfo; Páginas: 412\n   O arquivo não marca onde começa cada capítulo: não informe page/); assert.match(out[2], /só arquivos CBZ/);
   assert.match(out[3], /não deu para ler agora \(MEGA desconectado\)/);
   assert.match(out[5], /c999999: não é um código/);
   assert.ok(most <= 3, 'three at a time at most'); assert.equal(asked.length, 5);

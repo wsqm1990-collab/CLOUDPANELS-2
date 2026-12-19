@@ -3556,11 +3556,14 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
   });
 
   const controller = {
-    async open(value, source, { fromStart = false } = {}) {
+    // atPage (0 = the first page): open there instead of at the saved place
+    // (a collection's reading tip: "open at chapter 8").
+    async open(value, source, { fromStart = false, atPage = null } = {}) {
       teardown({ closeDialog: false, notifyChange: false });
       comic = value; sessionController = new AbortController();
       const mySerial = serial, currentSession = sessionController;
-      const saved = fromStart ? undefined : store.state.progress[value.id]; overview = false; guided = Boolean(store.state.settings.readerGuided); panel = saved?.panel || 0;
+      const start = Number.isInteger(atPage) && atPage >= 0 ? atPage : null;
+      const saved = fromStart || start !== null ? undefined : store.state.progress[value.id]; overview = false; guided = Boolean(store.state.settings.readerGuided); panel = saved?.panel || 0;
       localize(); element('reader-title').textContent = value.metadata?.title || value.name || 'CloudPanels';
       loading = true; currentPage = -1; updateControls(); showImage(false);
       const pdf = /\.pdf$/i.test(source.name || value.name); statusMessage(pdf ? text().loadingPdf : text().loading);
@@ -3583,7 +3586,7 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
         for (const name of ['publisher', 'volume', 'issue', 'year']) if (!metadata[name] && opened.metadata?.[name]) additions[name] = opened.metadata[name];
         if (!metadata.characters?.length && opened.metadata?.characters) additions.characters = String(opened.metadata.characters).split(/[,;]/).map(s => s.trim()).filter(Boolean);
         if (Object.keys(additions).length) { store.updateComic(value.id, additions); checkSaved(); }
-        await showPage(clamp(saved?.page || 0, 0, opened.pageCount - 1), saved?.panel || 0, { targetOverview: Boolean(saved?.overview) });
+        await showPage(clamp(start ?? (saved?.page || 0), 0, opened.pageCount - 1), saved?.panel || 0, { targetOverview: Boolean(saved?.overview) });
         // Page-by-page formats (CBZ, images) continue downloading the rest of
         // the comic into temporary memory, so the following pages open at once.
         if (opened.type === 'cbz' && mySerial === serial) void rangeBuffer.loadWhole().then(done => { if (done && book === opened) schedulePrefetch(); });
