@@ -14,7 +14,7 @@ import {clearArchiveListings, openComic as openComicFile} from './reader.js';
 import {aloudEvents,interruptedListening,noteAloud} from './aloud-log.js';
 import {assistantStore,buildLibraryIndex,libraryBrief,libraryTools,collectionTools,comicDetailsTools,tipsTools,tipsPrompt,tipsRequest,systemPrompt,askAssistant,friendlyError,speechInputAvailable,listen,speak,stopSpeaking} from './assistant.js';
 import {filterComics, sortComics, formatBytes, statusOf, publicError, catalogAnswer, folderContents, isInsideFolder, comicFolderParts, upNextComics, nextComicInFolder, coverPicks, readFolderCandidates, tidyReport, tidyLines} from './app-helpers.js';
-import {collectionItems, nextInCollection, continueInCollection, nextInListedCollection, readingThrough, throughFromText, keepThrough, looksBig, needsTips} from './collection-order.js';
+import {collectionItems, essentialsOnly, nextInCollection, continueInCollection, nextInListedCollection, readingThrough, throughFromText, keepThrough, looksBig, needsTips} from './collection-order.js';
 import {sagaWheelCard, openSagaWheel} from './saga-wheel-view.js';
 
 const copy = {
@@ -1232,19 +1232,26 @@ const AI_TEXT={
   en:{title:'Comics assistant',subtitle:'Ask what to read, reading orders, what is missing from your collection or its opinion on a series.',setupTitle:'Turn on your assistant',setupText:'The assistant uses Claude AI by Anthropic. You create a key once and it stays only on this device. Usage is billed by Anthropic, usually a few cents per conversation.',steps:['Open console.anthropic.com and create an account.','In Billing, add a little credit — US$5 lasts a long time.','In API Keys, tap Create Key, name it (e.g. CloudPanels) and copy the key.','Paste the key below and tap Save.'],keyLabel:'AI key (starts with sk-ant-)',save:'Save key',keyInvalid:'That key does not look right. It starts with sk-ant-.',placeholder:'Ask anything about comics…',send:'Send',listening:'Listening…',mic:'Speak',voice:'Read answers aloud',web:'Search the web',newChat:'New conversation',changeKey:'Change key',you:'YOU',bot:'ASSISTANT',thinking:'Thinking…',searching:'Searching the web…',library:'Looking through your library…',hello:'Hi! I know your library and what you have read. I can suggest your next read, build a reading order, make a collection in reading order (you confirm it first), show what is missing from your collections or give my opinion on a series. Where shall we start?',chips:['What should I read now?','What is missing from my collections?','Suggest something like what I am reading','What is the reading order of an arc?','Make a collection in reading order'],keySaved:'Key saved. Ask away!',stop:'Stop'},
 };
 // Collections the assistant proposes (a card the user confirms).
-Object.assign(AI_TEXT['pt-BR'],{newEyebrow:'Nova coleção',updateEyebrow:'Mudança numa coleção',create:'Criar coleção',update:'Atualizar coleção',cancelProposal:'Cancelar',created:'✓ Coleção criada',updated:'✓ Coleção atualizada',notCreated:'Não criada',notChanged:'Não alterada',openCollection:'Abrir coleção',inOrder:'{count} quadrinhos na ordem de leitura',missingCount:'{count} fora da sua biblioteca',replaces:'substitui “{name}”',seeOrder:'Ver a ordem inteira ({count})',notInLibrary:'fora da sua biblioteca',gone:'Esses quadrinhos não estão mais na sua biblioteca.',collectionReady:'Pronto: confira a ordem no cartão e confirme.',createdToast:'Coleção criada.',updatedToast:'Coleção atualizada.'});
-Object.assign(AI_TEXT.en,{newEyebrow:'New collection',updateEyebrow:'Change to a collection',create:'Create collection',update:'Update collection',cancelProposal:'Cancel',created:'✓ Collection created',updated:'✓ Collection updated',notCreated:'Not created',notChanged:'Not changed',openCollection:'Open collection',inOrder:'{count} comics in reading order',missingCount:'{count} not in your library',replaces:'replaces “{name}”',seeOrder:'See the whole order ({count})',notInLibrary:'not in your library',gone:'These comics are no longer in your library.',collectionReady:'Here it is: check the order in the card and confirm.',createdToast:'Collection created.',updatedToast:'Collection updated.'});
+Object.assign(AI_TEXT['pt-BR'],{newEyebrow:'Nova coleção',updateEyebrow:'Mudança numa coleção',create:'Criar coleção',update:'Atualizar coleção',cancelProposal:'Cancelar',created:'✓ Coleção criada',updated:'✓ Coleção atualizada',notCreated:'Não criada',notChanged:'Não alterada',openCollection:'Abrir coleção',inOrder:'{count} quadrinhos na ordem de leitura',extraTag:'extra',onlyEssentials:'Só o essencial',extrasLeftOut:'{count} extras de fora',missingCount:'{count} fora da sua biblioteca',replaces:'substitui “{name}”',seeOrder:'Ver a ordem inteira ({count})',notInLibrary:'fora da sua biblioteca',gone:'Esses quadrinhos não estão mais na sua biblioteca.',collectionReady:'Pronto: confira a ordem no cartão e confirme.',createdToast:'Coleção criada.',updatedToast:'Coleção atualizada.'});
+Object.assign(AI_TEXT.en,{newEyebrow:'New collection',updateEyebrow:'Change to a collection',create:'Create collection',update:'Update collection',cancelProposal:'Cancel',created:'✓ Collection created',updated:'✓ Collection updated',notCreated:'Not created',notChanged:'Not changed',openCollection:'Open collection',inOrder:'{count} comics in reading order',extraTag:'extra',onlyEssentials:'Only essentials',extrasLeftOut:'{count} extras left out',missingCount:'{count} not in your library',replaces:'replaces “{name}”',seeOrder:'See the whole order ({count})',notInLibrary:'not in your library',gone:'These comics are no longer in your library.',collectionReady:'Here it is: check the order in the card and confirm.',createdToast:'Collection created.',updatedToast:'Collection updated.'});
 AI_TEXT.es=AI_TEXT.en;
 const aiText=()=>AI_TEXT[store.state.settings.language]||AI_TEXT.en;
 let aiChat=null,aiBusy=null,aiStopListening=null;
 function richText(textValue,byRef){
   const box=element('div',{class:'ai-rich'});let list=null;
   const inline=(line)=>{
-    const parts=[];const re=/(\[\[c\d+\]\])|\*\*([^*]+)\*\*/g;let last=0,m;
+    // A comic of the library [[c12]], **bold**, a source [name](https://…) or a bare address.
+    const parts=[];const re=/(\[\[c\d+\]\])|\*\*([^*]+)\*\*|\[([^\[\]]{1,200})\]\((https?:\/\/[^\s()]+(?:\([^\s()]*\)[^\s()]*)*)\)|(https?:\/\/(?:[^\s<>()\[\]]|\([^\s<>()\[\]]*\))+)/g;let last=0,m;
+    const link=(href,label)=>element('a',{href,target:'_blank',rel:'noopener noreferrer',class:'ai-link',text:label});
     while((m=re.exec(line))){
       if(m.index>last)parts.push(document.createTextNode(line.slice(last,m.index)));
       if(m[1]){const id=byRef?.get(m[1].slice(2,-2));const comic=id&&store.state.comics.find(c=>c.id===id);
         parts.push(comic?action('📖 '+(comic.metadata.title||comic.name),()=>openComic(comic),'ai-comic-link'):document.createTextNode(''));}
+      else if(m[3])parts.push(link(m[4],m[3]));
+      else if(m[5]){
+        // (A full stop or comma right after an address is the sentence's, not the address's.)
+        const url=m[5].replace(/[.,;:!?'"]+$/,'');re.lastIndex=m.index+url.length;
+        let host=url;try{host=new URL(url).hostname.replace(/^www\./,'');}catch{}parts.push(link(url,host));}
       else parts.push(element('strong',{text:m[2]}));
       last=re.lastIndex;
     }
@@ -1347,24 +1354,38 @@ function forHistory(message){
 function proposalCards(message){return (message.proposals||[]).map(proposal=>proposalCard(message,proposal));}
 function proposalCard(message,proposal){
   const L=aiText(),comicsById=new Map(store.state.comics.map(c=>[c.id,c]));
-  const items=collectionItems({comicIds:proposal.comicIds,missing:proposal.missing,doubtful:proposal.doubtful,notes:proposal.notes},comicsById);
-  const comicCount=items.filter(item=>item.type==='comic').length,missingCount=items.length-comicCount,unsureCount=items.filter(item=>item.doubtful).length;
+  const all=collectionItems({comicIds:proposal.comicIds,missing:proposal.missing,doubtful:proposal.doubtful,notes:proposal.notes,extras:proposal.extras},comicsById);
+  const extraCount=all.filter(item=>item.extra).length;
   const target=proposal.replaceId?store.state.collections.find(c=>c.id===proposal.replaceId):null,updating=Boolean(target);
-  const row=item=>element('li',{class:item.type==='missing'?'is-missing':'','data-doubtful':item.doubtful?'':null},element('span',{class:'ai-collection-n',text:String(item.position)}),
+  const row=item=>element('li',{class:item.type==='missing'?'is-missing':'','data-doubtful':item.doubtful?'':null,'data-extra':item.extra?'':null},element('span',{class:'ai-collection-n',text:String(item.position)}),
     element('span',{class:'ai-collection-name',text:item.type==='comic'?(item.comic.metadata.title||item.comic.name):item.title}),
-    item.type==='missing'||item.doubtful?element('span',{class:'ai-collection-tags'},item.type==='missing'?element('em',{text:L.notInLibrary}):null,item.doubtful?element('em',{class:'doubt-pill',text:'? '+t('toCheck')}):null):null,
+    item.type==='missing'||item.doubtful||item.extra?element('span',{class:'ai-collection-tags'},item.extra?element('em',{class:'extra-pill',text:L.extraTag}):null,item.type==='missing'?element('em',{text:L.notInLibrary}):null,item.doubtful?element('em',{class:'doubt-pill',text:'? '+t('toCheck')}):null):null,
     item.note?element('span',{class:'ai-collection-note','data-reading-tip':''},element('b',{text:t('whatToRead')+': '}),item.note.text,item.note.page?` (${tipPlace(item.note)})`:'',item.note.doubtful?element('em',{class:'doubt-pill',text:'? '+t('toCheck')}):null):null);
-  const list=element('ol',{class:'ai-collection-list'},items.slice(0,5).map(row));
-  const more=items.length>5?action(L.seeOrder.replace('{count}',items.length),()=>{list.replaceChildren(...items.map(row));more.remove();},'text-button ai-collection-more'):null;
+  // With "Only essentials" on, the complements leave the order (numbered again).
+  const shown=()=>(proposal.onlyEssentials?all.filter(item=>!item.extra):all).map((item,at)=>({...item,position:at+1}));
+  const summary=element('p',{class:'muted'}),list=element('ol',{class:'ai-collection-list'}),more=element('div');
+  function fill(){
+    const items=shown(),comicCount=items.filter(item=>item.type==='comic').length,missingCount=items.length-comicCount,unsureCount=items.filter(item=>item.doubtful).length;
+    summary.textContent=[L.inOrder.replace('{count}',comicCount),missingCount?L.missingCount.replace('{count}',missingCount):'',unsureCount?t('orderToCheck',{count:unsureCount}):'',proposal.onlyEssentials&&extraCount?L.extrasLeftOut.replace('{count}',extraCount):'',updating?L.replaces.replace('{name}',target.name):''].filter(Boolean).join(' · ');
+    list.replaceChildren(...items.slice(0,5).map(row));
+    more.replaceChildren(items.length>5?action(L.seeOrder.replace('{count}',items.length),()=>{list.replaceChildren(...items.map(row));more.replaceChildren();},'text-button ai-collection-more'):'');
+  }
+  let essentials=null;
+  if(extraCount){
+    const box=element('input',{type:'checkbox',checked:proposal.onlyEssentials===true,'data-only-essentials':''});
+    box.addEventListener('change',()=>{proposal.onlyEssentials=box.checked;assistantStore.saveChat(aiChat);fill();});
+    essentials=element('label',{class:'ai-toggle ai-essentials'},box,element('span',{text:L.onlyEssentials}));
+  }
   const actions=element('div',{class:'ai-collection-actions row'});
   const card=element('section',{class:'ai-collection-card','data-collection-proposal':proposal.name},
     element('p',{class:'eyebrow',text:updating||proposal.state==='updated'?L.updateEyebrow:L.newEyebrow}),element('h4',{text:proposal.name}),
-    text([L.inOrder.replace('{count}',comicCount),missingCount?L.missingCount.replace('{count}',missingCount):'',unsureCount?t('orderToCheck',{count:unsureCount}):'',updating?L.replaces.replace('{name}',target.name):''].filter(Boolean).join(' · ')),
-    sourcesLine(proposal.sources),list,more,actions);
-  function settle(state,collectionId=''){proposal.state=state;if(collectionId)proposal.collectionId=collectionId;assistantStore.saveChat(aiChat);draw();}
+    summary,sourcesLine(proposal.sources),list,more,essentials,actions);
+  fill();
+  function settle(state,collectionId=''){proposal.state=state;if(collectionId)proposal.collectionId=collectionId;assistantStore.saveChat(aiChat);draw();if(essentials)essentials.hidden=state!=='pending';}
   function confirm(){
     try{
-      const saved=store.saveOrderedCollection({id:target?target.id:'',name:proposal.name,comicIds:proposal.comicIds,missing:proposal.missing,sources:proposal.sources||[],doubtful:proposal.doubtful||[],notes:proposal.notes||{},tipsChecked:true});
+      const chosen=proposal.onlyEssentials?essentialsOnly(proposal):proposal;
+      const saved=store.saveOrderedCollection({id:target?target.id:'',name:proposal.name,comicIds:chosen.comicIds,missing:chosen.missing,sources:proposal.sources||[],doubtful:chosen.doubtful||[],notes:chosen.notes||{},tipsChecked:true});
       if(store.lastError){toast(t('storageError'));return;}
       settle(target?'updated':'created',saved.id);scheduleSync();collectionsChanged();toast(target?L.updatedToast:L.createdToast);
     }catch(error){toast(publicError(error,t('storageError')));}
@@ -1375,10 +1396,10 @@ function proposalCard(message,proposal){
       const exists=store.state.collections.some(c=>c.id===proposal.collectionId);
       actions.replaceChildren(element('span',{class:'ai-collection-done',text:proposal.state==='updated'?L.updated:L.created}),exists?action(L.openCollection,open,'button secondary compact'):null);
     }else if(proposal.state==='cancelled')actions.replaceChildren(element('span',{class:'muted',text:proposal.replaceId?L.notChanged:L.notCreated}));
-    else if(!comicCount)actions.replaceChildren(element('span',{class:'muted',text:L.gone}));
+    else if(!shown().some(item=>item.type==='comic'))actions.replaceChildren(element('span',{class:'muted',text:L.gone}));
     else actions.replaceChildren(action(updating?L.update:L.create,confirm,'button primary compact',{'data-collection-confirm':''}),action(L.cancelProposal,()=>settle('cancelled'),'button ghost compact'));
   }
-  draw();return card;
+  draw();if(essentials)essentials.hidden=proposal.state!=='pending'&&proposal.state!==undefined;return card;
 }
 function openCollection(id){
   if(!store.state.collections.some(c=>c.id===id))return;

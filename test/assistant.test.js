@@ -317,3 +317,34 @@ test('tips for a collection already made: only its big volumes, only its own com
   assert.equal(needsTips(collection), true); assert.equal(needsTips({ ...collection, tipsAt: '2026-12-19T10:00:00.000Z' }), false);
   assert.equal(needsTips({ ...collection, notes: { o1: { text: 'x' } } }), false); assert.equal(needsTips({ ...collection, ordered: false }), false);
 });
+
+import { BLOCKED_SOURCES, speak } from '../src/assistant.js';
+test('the AI confirms specific facts in reference sources and says where; ComicBase is never searched, Comic Vine pages are not read', async () => {
+  const prompt = systemPrompt('(resumo)', 'en');
+  assert.match(prompt, /nunca responda de memória um dado específico/);
+  for (const source of ['comics.org', 'bedetheque.com', 'tebeosfera.com', 'mangabaka.org', 'lastdodo.com']) { assert.match(prompt, new RegExp(source.replace('.', '\\.'))); assert.ok(COMIC_SOURCES.includes(source), source); }
+  assert.match(prompt, /contam como uma fonte só/); assert.match(prompt, /data de capa \(cover date\) ou a de lançamento \(on-sale\)/);
+  assert.match(prompt, /cameo/); assert.match(prompt, /premissa errada/); assert.match(prompt, /semelhança temática ou hipótese/);
+  assert.match(prompt, /linha "Sources:"/); assert.match(systemPrompt('(resumo)', 'pt-BR'), /linha "Fontes:"/);
+  assert.match(prompt, /kind: "extra"/);
+  assert.ok(!COMIC_SOURCES.some(site => /comicvine|comicbase|versedb|getcomics/.test(site)), 'not read');
+  const requests = [];
+  await askAssistant({ key: 'sk-ant-test', system: 'x', fetchImpl: async (url, options) => { requests.push(JSON.parse(options.body)); return sse(textTurn('Ok.')); }, messages: [{ role: 'user', text: 'Quem criou o Tex?' }] });
+  const search = requests[0].tools.find(tool => tool.name === 'web_search'), pages = requests[0].tools.find(tool => tool.name === 'web_fetch');
+  assert.deepEqual(search.blocked_domains, [...BLOCKED_SOURCES]); assert.ok(BLOCKED_SOURCES.includes('comicbase.com'));
+  assert.equal(search.allowed_domains, undefined, 'one list or the other, never both');
+  assert.equal(pages.max_uses, 5);
+  const schema = collectionTools(buildLibraryIndex(bigLibrary(), { folderOf })).propose_collection.definition.input_schema;
+  assert.deepEqual(schema.properties.order.items.properties.kind.enum, ['essential', 'extra']);
+});
+
+test('read aloud, an answer leaves out its line of sources and the web addresses', () => {
+  const spoken = [];
+  globalThis.speechSynthesis = { cancel() {}, speak: u => spoken.push(u.text), getVoices: () => [] };
+  globalThis.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+  try {
+    speak('**Tex** debuted in 1948 ([Tebeosfera](https://tebeosfera.com/x)). See https://example.com/a.\n\nSources: [Wikipedia – Tex](https://en.wikipedia.org/wiki/Tex_Willer)', 'en-US');
+    assert.equal(spoken.length, 1);
+    assert.doesNotMatch(spoken[0], /https?:|Sources|Wikipedia/); assert.match(spoken[0], /Tex debuted in 1948 \(Tebeosfera\)/);
+  } finally { delete globalThis.speechSynthesis; delete globalThis.SpeechSynthesisUtterance; }
+});

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collectionItems, cleanNote, nextInCollection, continueInCollection, reanchorMissing, findCollection, proposeCollection, cleanProposal, MAX_ORDER,
+import { collectionItems, cleanNote, nextInCollection, continueInCollection, reanchorMissing, findCollection, proposeCollection, cleanProposal, essentialsOnly, MAX_ORDER,
   nextInListedCollection, readingThrough, throughFromText, keepThrough, MAX_THROUGH } from '../src/collection-order.js';
 import { sortComics } from '../src/app-helpers.js';
 import { LibraryStore } from '../src/store.js';
@@ -263,4 +263,26 @@ test('tips written later for a reading order: kept with when they were looked at
   assert.ok(fresh.tipsAt);
   assert.equal(s.saveOrderedCollection({ id: fresh.id, name: 'New', comicIds: ['id-a', 'id-b'] }).tipsAt, fresh.tipsAt);
   assert.throws(() => s.setCollectionTips('nope', {}));
+});
+
+test('complements of a proposed order are marked, and "Only essentials" leaves them out with the missing issues kept in place', () => {
+  const comics = byId([comic('a'), comic('b'), comic('c'), comic('d')]);
+  const byRef = new Map([['c1', 'a'], ['c2', 'b'], ['c3', 'c'], ['c4', 'd']]);
+  const { proposal } = proposeCollection({ name: 'Event', order: [{ ref: 'c1', kind: 'extra', note: 'Leia inteira.' }, { ref: 'c2' }, { missing: 'Event #3' }, { ref: 'c3', kind: 'extra', sure: false },
+    { missing: 'Tie-in #1', kind: 'extra' }, { ref: 'c4', kind: 'essential' }] }, { byRef, comicsById: comics });
+  assert.deepEqual(proposal.extras, ['a', 'c']);
+  assert.deepEqual(proposal.missing, [{ title: 'Event #3', before: 'c' }, { title: 'Tie-in #1', before: 'd', extra: true }]);
+  const items = collectionItems(proposal, comics);
+  assert.deepEqual(items.map(i => `${i.type === 'comic' ? i.comic.id : i.title}${i.extra ? ' (extra)' : ''}`), ['a (extra)', 'b', 'Event #3', 'c (extra)', 'Tie-in #1 (extra)', 'd']);
+  const only = essentialsOnly(proposal);
+  assert.deepEqual(only.comicIds, ['b', 'd']);
+  assert.deepEqual(only.missing, [{ title: 'Event #3', before: 'd' }], 'the issue placed before a complement goes before the next comic that stays');
+  assert.deepEqual(only.doubtful, []); assert.deepEqual(only.notes, {});
+  assert.deepEqual(collectionItems(only, comics).map(i => i.type === 'comic' ? i.comic.id : i.title), ['b', 'Event #3', 'd'], 'the same order without the complements');
+  // Kept with the chat.
+  const kept = cleanProposal({ ...proposal, onlyEssentials: true, extras: ['a', 'c', 'not-in-it'] });
+  assert.deepEqual(kept.extras, ['a', 'c']); assert.equal(kept.onlyEssentials, true); assert.equal(kept.missing[1].extra, true);
+  // Without complements nothing changes.
+  const plain = proposeCollection({ name: 'Plain', order: [{ ref: 'c1' }, { ref: 'c2' }] }, { byRef, comicsById: comics }).proposal;
+  assert.equal('extras' in plain, false); assert.equal('extras' in cleanProposal(plain), false);
 });

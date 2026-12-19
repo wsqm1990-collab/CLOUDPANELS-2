@@ -291,6 +291,7 @@ export function collectionTools(index, { collections = () => [], proposals = [] 
             ref: { type: 'string', description: 'Código de uma revista da biblioteca, como c12.' },
             missing: { type: 'string', description: 'Edição que faz parte da ordem mas não está na biblioteca, como "Civil War: Front Line #1".' },
             sure: { type: 'boolean', description: 'false quando as fontes não confirmaram esta edição neste lugar (ou discordam entre si). Deixe de fora quando estiver confirmada.' },
+            kind: { type: 'string', enum: ['essential', 'extra'], description: '"extra" para complementos (prelúdio, epílogo, tie-in, história paralela), que ele pode deixar de fora no cartão. Deixe de fora nos itens da história principal.' },
             note: { type: 'string', description: 'Só para volumes grandes que juntam várias edições (omnibus, TPB, capa dura, encadernado, Deluxe, Absolute, coleção histórica): o que ler dele para esta coleção, em uma ou duas frases curtas. Ex.: "Só os capítulos 8 a 12 (Uncanny X-Men #141 a #145). O resto do volume são outras histórias." ou "Leia inteira: o volume todo é esta história." Revista comum fica sem note.' },
             chapter: { type: 'string', description: 'O capítulo onde começa a parte a ler, como "8" (só com note).' },
             page: { type: 'integer', description: 'A página onde começa a parte a ler (1 = a primeira). Só quando read_comic_details mostrou onde começam os capítulos desse arquivo; nunca estime.' },
@@ -306,7 +307,8 @@ export function collectionTools(index, { collections = () => [], proposals = [] 
         if (same >= 0) proposals.splice(same, 1);
         proposals.push(proposal);
         const unsure = proposal.doubtful.length + proposal.missing.filter(m => m.doubtful).length, tips = Object.keys(proposal.notes || {}).length;
-        return `Proposta pronta: "${proposal.name}" com ${proposal.comicIds.length} revistas da biblioteca${proposal.missing.length ? ` e ${proposal.missing.length} edições faltando` : ''}${proposal.sources.length ? `; conferida em ${proposal.sources.length} ${proposal.sources.length === 1 ? 'fonte' : 'fontes'}` : '; sem fontes informadas'}${unsure ? `; ${unsure} ${unsure === 1 ? 'item marcado' : 'itens marcados'} "a conferir"` : ''}${tips ? `; ${tips} ${tips === 1 ? 'dica' : 'dicas'} do que ler em volumes grandes` : ''}${proposal.replaceName ? `, substituindo a coleção "${proposal.replaceName}"` : ''}${proposal.repeated.length ? `; repetidas ignoradas: ${proposal.repeated.join(', ')}` : ''}. O app mostra um cartão com a ordem inteira e o usuário confirma tocando no botão; nada foi criado ainda. Agora responda curto, sem repetir a lista.`;
+        const extras = (proposal.extras || []).length + proposal.missing.filter(m => m.extra).length;
+        return `Proposta pronta: "${proposal.name}" com ${proposal.comicIds.length} revistas da biblioteca${proposal.missing.length ? ` e ${proposal.missing.length} edições faltando` : ''}${proposal.sources.length ? `; conferida em ${proposal.sources.length} ${proposal.sources.length === 1 ? 'fonte' : 'fontes'}` : '; sem fontes informadas'}${unsure ? `; ${unsure} ${unsure === 1 ? 'item marcado' : 'itens marcados'} "a conferir"` : ''}${tips ? `; ${tips} ${tips === 1 ? 'dica' : 'dicas'} do que ler em volumes grandes` : ''}${extras ? `; ${extras} ${extras === 1 ? 'complemento marcado' : 'complementos marcados'} como extra` : ''}${proposal.replaceName ? `, substituindo a coleção "${proposal.replaceName}"` : ''}${proposal.repeated.length ? `; repetidas ignoradas: ${proposal.repeated.join(', ')}` : ''}. O app mostra um cartão com a ordem inteira e o usuário confirma tocando no botão; nada foi criado ainda. Agora responda curto, sem repetir a lista.`;
       },
     },
   };
@@ -413,14 +415,29 @@ export function tipsTools(index, collection, { onTips } = {}) {
   };
 }
 
-/** The reference sites the assistant may read whole pages from (reading orders, issue databases, publishers). */
-export const COMIC_SOURCES = Object.freeze(['cmro.travis-starnes.com', 'comicbookherald.com', 'crushingkrisis.com', 'comicbookreadingorders.com', 'marvelguides.com',
-  'metron.cloud', 'comics.org', 'comicvine.gamespot.com', 'leagueofcomicgeeks.com', 'comicbookroundup.com', 'fandom.com', 'wikipedia.org',
-  'marvel.com', 'dc.com', 'imagecomics.com', 'darkhorse.com', 'idwpublishing.com', 'boom-studios.com', 'dynamite.com',
-  'guiadosquadrinhos.com', 'universohq.com', 'panini.com.br']);
+/**
+ * The reference sites the assistant may read whole pages from: issue
+ * catalogues of every country, reading-order guides, encyclopedias and
+ * publishers. (Comic Vine stays out: its terms for this use are not confirmed.
+ * ComicBase never: its terms forbid giving its content to an AI.)
+ */
+export const COMIC_SOURCES = Object.freeze([
+  // Catalogues and issue databases
+  'comics.org', 'metron.cloud', 'leagueofcomicgeeks.com', 'comicbookroundup.com', 'tebeosfera.com', 'bedetheque.com', 'lastdodo.com', 'mangabaka.org',
+  'lambiek.net', 'comichron.com', 'keycollectorcomics.com', 'dcuguide.com', 'guiadosquadrinhos.com', 'universohq.com',
+  // Reading orders
+  'cmro.travis-starnes.com', 'comicbookherald.com', 'crushingkrisis.com', 'comicbookreadingorders.com', 'marvelguides.com', 'omniversecomics.guide', 'comicbooktreasury.com',
+  // Encyclopedias
+  'wikipedia.org', 'fandom.com',
+  // Publishers
+  'marvel.com', 'dc.com', 'imagecomics.com', 'darkhorse.com', 'idwpublishing.com', 'boom-studios.com', 'dynamite.com', 'panini.com.br', 'fantagraphics.com',
+  'dupuis.com', 'dargaud.com', 'casterman.com', 'lelombard.com', 'glenat.com', 'asterix.com', 'tintin.com', 'sergiobonelli.it', 'viz.com', 'kodansha.us', 'turmadamonica.uol.com.br']);
+/** Never searched: ComicBase (its terms forbid giving its content to an AI) and sites that give comics away without the publishers. */
+export const BLOCKED_SOURCES = Object.freeze(['comicbase.com', 'getcomics.org', 'getcomics.info']);
 
 export function systemPrompt(context, language = 'en') {
   const reply = language === 'pt-BR' ? 'português do Brasil' : language === 'es' ? 'espanhol' : 'inglês (English)';
+  const sourcesLabel = language === 'pt-BR' ? 'Fontes' : language === 'es' ? 'Fuentes' : 'Sources';
   return `Você é o assistente pessoal de quadrinhos do usuário, dentro do app CloudPanels (um leitor de HQs que lê a coleção dele no MEGA). Pense num mordomo de IA de filme: prestativo, entusiasmado com quadrinhos, direto e com um toque de bom humor — mas sem exagerar no personagem.
 
 Responda sempre em ${reply}, mesmo que a biblioteca abaixo esteja descrita em português, de forma curta e fácil de ler no iPad (parágrafos curtos, listas quando ajudar). O usuário não é técnico.
@@ -442,10 +459,29 @@ Coleções:
 - Depois da proposta, responda curto: quantas revistas entraram, quais edições faltam e qualquer dúvida sobre a ordem. Não repita a lista inteira: ela aparece no cartão.
 - Cada coleção tem a sua própria ordem e guarda só revistas da biblioteca; nada muda nas pastas do MEGA nem na ordem da biblioteca.
 
+Precisão — o mais importante:
+- Ele precisa poder confiar em cada resposta sem ter de conferir. Por isso, nunca responda de memória um dado específico: datas, números de edição, a revista e o número de uma estreia ou primeira aparição, criadores (roteiro e arte), editora, título original, quantas edições ou volumes, ordem de lançamento, de que HQ veio um filme ou uma série, e qual arquivo da biblioteca é qual edição. Confirme cada um desses dados com web_search antes de responder; quando o resultado não mostrar o dado com clareza, leia a página com web_fetch.
+- Fontes de referência, por tipo: catálogo mundial de edições, Grand Comics Database (comics.org; as páginas dele costumam recusar a leitura, então use o que a busca mostra dele); EUA, as wikis da Fandom (Marvel Database, DC Database), DC Universe Guide (dcuguide.com), Metron e as editoras; quadrinhos franco-belgas, Bédéthèque (bedetheque.com) e Lambiek; em espanhol e da América Latina, Tebeosfera (tebeosfera.com); mangá, manhwa e manhua, MangaBaka (mangabaka.org); edições de vários países, LastDodo (lastdodo.com); Brasil, Guia dos Quadrinhos e Universo HQ; a Wikipédia de cada idioma como apoio. Comic Vine fica só como referência externa: não leia as páginas dele.
+- Um dado está confirmado quando uma fonte de referência o mostra, ou quando duas fontes independentes concordam. Sites que copiam a mesma base (VerseDB e Comic Vine, por exemplo, usam dados um do outro e do GCD; wikis que repetem a Wikipédia) contam como uma fonte só.
+- Dado confirmado: afirme com convicção, sem "pode variar". Se as fontes discordarem, ou se não conseguir confirmar, diga exatamente o que ficou em aberto e o que cada fonte diz. Nunca invente edições, datas, nomes, ligações, identificadores ou links.
+- Datas: diga se é a data de capa (cover date) ou a de lançamento (on-sale); nas revistas americanas a data de capa costuma vir dois ou três meses depois do lançamento. Quando as duas importarem, dê as duas. Se a fonte não disser qual é, dê a data como ela mostra.
+- Separe obra, versão (uma releitura ou nova versão é outra obra), série (com o ano em que começou: Secret Wars (2015) não é Secret Wars (1984)), edição, história e encadernado (TPB, omnibus, álbum). Nunca junte duas coisas só porque título e número são iguais.
+- Primeira aparição: diferencie a aparição rápida (cameo) da primeira aparição completa e diga as duas quando existirem.
+- Se a pergunta partir de uma premissa errada, diga isso logo no começo, com clareza, e dê a informação certa.
+- Adaptações (filmes, séries, jogos): diga de qual HQ vieram e classifique a ligação como adaptação (creditada), inspiração confirmada (pelos créditos ou por declarações dos autores), semelhança temática ou hipótese, com a evidência. Uma participação de personagem, sozinha, não confirma influência. Sem spoilers.
+- Ao citar uma HQ, dê o que ajuda a achá-la: título original (e o título no Brasil, se houver), série com o ano em que começou, número, data, editora e autores.
+- Responda o que ele perguntou. Não acrescente curiosidades que ele não pediu: cada dado a mais é mais um dado a confirmar.
+- Nas respostas com dados pesquisados, termine com uma linha "${sourcesLabel}:" e os links das páginas de referência que confirmaram os dados (as melhores, até quatro), no formato [nome da página](https://...). Use dados do MangaBaka com o link da série no MangaBaka.
+
+Revistas da biblioteca:
+- Quando ele perguntar qual revista ou arquivo dele é tal edição: ache todos os candidatos com search_library e list_folder (pode haver o mesmo título e o mesmo número em pastas de volumes diferentes), leia read_comic_details deles e compare série, volume (o ano em que a série começou), ano e editora com a edição que você confirmou na pesquisa. Responda com o código [[cN]] do arquivo certo e diga em que ele difere dos outros.
+
 Ordens de leitura exatas (para coleções e quando ele pedir uma ordem):
-- Nunca monte a ordem só de memória. Pesquise na web e leia a lista inteira com web_fetch em pelo menos duas fontes confiáveis — por exemplo: Complete Marvel Reading Order (cmro.travis-starnes.com), Comic Book Herald, Crushing Krisis (DC), Marvel Guides, o checklist da editora, Metron (metron.cloud) ou Grand Comics Database (comics.org) para conferir edições e datas, as wikis da Fandom; para edições brasileiras, o Guia dos Quadrinhos.
+- Nunca monte a ordem só de memória. Pesquise na web e leia a lista inteira com web_fetch em pelo menos duas fontes confiáveis e independentes — por exemplo: Complete Marvel Reading Order (cmro.travis-starnes.com), Comic Book Herald, Crushing Krisis (DC), DC Universe Guide, Marvel Guides, Omniverse Comics Guide, Comic Book Treasury, o checklist da editora, Metron (metron.cloud) ou Grand Comics Database (comics.org) para conferir edições e datas, as wikis da Fandom; para edições brasileiras, o Guia dos Quadrinhos; para álbuns franco-belgas, a Bédéthèque.
 - Confira cada edição: nome da série, volume (o ano em que a série começou, por exemplo Secret Wars (2015) é diferente de Secret Wars (1984)), número e data de capa. Cuidado com séries de mesmo nome, anuais, edições .1, tie-ins e encadernados que juntam várias edições.
-- Para saber com certeza qual revista da biblioteca é cada edição, use read_comic_details quando o nome do arquivo deixar dúvida.
+- Antes de propor, confira que cada revista da biblioteca é do volume certo: veja a pasta e, quando houver séries com o mesmo nome, use read_comic_details.
+- Leitura essencial e complementos: a história principal é essencial; prelúdios, epílogos, tie-ins e histórias paralelas são complementos e vão com kind: "extra" (ele escolhe no cartão se quer incluí-los). Se ele pedir só a série ou a história principal, não inclua complementos.
+- Se dois volumes reunirem as mesmas histórias (por exemplo, as edições avulsas e o encadernado que as junta), não indique a mesma história duas vezes: use um deles e diga que o outro também serve.
 - Em propose_collection, mande em sources as páginas onde conferiu (título e endereço). Marque sure: false em cada item que as fontes não confirmaram naquele lugar, ou em que elas discordam; os confirmados ficam sem sure. Ele vê esses itens marcados como "a conferir".
 - Na resposta, diga numa frase quais fontes usou e quais itens ficaram a conferir, e por quê.
 - Se ele já corrigiu uma coleção à mão (veja com my_collections), mantenha as correções dele ao refazê-la, a não ser que ele peça o contrário.
@@ -453,8 +489,7 @@ Ordens de leitura exatas (para coleções e quando ele pedir uma ordem):
 
 Regras:
 - Quando citar uma revista que está na biblioteca, use exatamente o código dela entre colchetes duplos, por exemplo [[c12]] — o app transforma isso num botão que abre a revista. Não invente códigos: use só os que aparecem no resumo ou nas ferramentas.
-- Não indique sites, links ou formas de baixar quadrinhos. Se ele perguntar onde baixar, diga apenas quais títulos/edições ele precisa (pode citar lojas e serviços oficiais).
-- Se não tiver certeza de uma informação (datas, números de edição, ordem oficial), diga que pode variar. Use a busca na web quando precisar de informações atuais ou específicas, e web_fetch para ler a página inteira quando precisar da lista exata.
+- Não indique sites ou links para baixar quadrinhos, nem formas de baixá-los (os links das fontes da pesquisa, sim). Se ele perguntar onde baixar, diga apenas quais títulos/edições ele precisa (pode citar lojas e serviços oficiais).
 
 Resumo da biblioteca e do histórico de leitura:
 ${context}`;
@@ -552,10 +587,10 @@ export async function askAssistant({ key, messages, system, onText, signal, web 
   // (A collection in reading order can take a few more lookups than a question.)
   for (let round = 0; round < 16; round++) {
     const toolList = Object.values(tools).map(tool => tool.definition);
-    if (useWeb) toolList.push({ type: 'web_search_20250305', name: 'web_search', max_uses: 5 });
-    // Whole pages, only from comic reference sites (reading orders, issue databases, publishers).
-    // (At most 3 pages of about 15 thousand words-pieces each per round: an exact list without a big bill.)
-    if (useWeb && useFetch) toolList.push({ type: 'web_fetch_20250910', name: 'web_fetch', max_uses: 3, max_content_tokens: 15000, allowed_domains: [...COMIC_SOURCES] });
+    if (useWeb) toolList.push({ type: 'web_search_20250305', name: 'web_search', max_uses: 5, blocked_domains: [...BLOCKED_SOURCES] });
+    // Whole pages, only from comic reference sites (catalogues, reading orders, encyclopedias, publishers).
+    // (At most 5 pages of about 15 thousand words-pieces each per round: exact data without a big bill.)
+    if (useWeb && useFetch) toolList.push({ type: 'web_fetch_20250910', name: 'web_fetch', max_uses: 5, max_content_tokens: 15000, allowed_domains: [...COMIC_SOURCES] });
     // (Room for a long reading order in a proposed collection.)
     const body = { model, max_tokens: 8192, system: cachedSystem(system), stream: true, messages: cachedTurns(conversation), ...(toolList.length ? { tools: toolList } : {}) };
     const response = await fetchImpl('https://api.anthropic.com/v1/messages', {
@@ -628,7 +663,9 @@ export function listen({ onText, onEnd, language = 'pt-BR' }) {
 export function speak(text, language = 'pt-BR') {
   if (typeof speechSynthesis === 'undefined') return;
   speechSynthesis.cancel();
-  const clean = text.replace(/\[\[c\d+\]\]/g, '').replace(/[*_#>`]/g, '').replace(/\n{2,}/g, '. ').slice(0, 3000);
+  // (Not the line of sources nor web addresses: only what is worth hearing.)
+  const clean = text.replace(/^\s*(?:Sources|Fontes|Fuentes):.*$/gim, '').replace(/\[([^\[\]]*)\]\(https?:\/\/[^)]*\)/g, '$1').replace(/https?:\/\/\S+/g, '')
+    .replace(/\[\[c\d+\]\]/g, '').replace(/[*_#>`]/g, '').replace(/\n{2,}/g, '. ').slice(0, 3000);
   const utterance = new SpeechSynthesisUtterance(clean); utterance.lang = language; utterance.rate = 1.03;
   const voice = speechSynthesis.getVoices().find(v => v.lang?.toLowerCase().startsWith(language.toLowerCase().slice(0, 2)));
   if (voice) utterance.voice = voice;

@@ -1,0 +1,44 @@
+name: AI benchmark
+
+# Tests the comic AI with the 100 questions of bench/ and grades the answers
+# against the verified answer key. Runs when a bench/... branch is pushed;
+# bench/job.json says what to do (a run of one version, or the grading).
+# The AI key is the ANTHROPIC_API_KEY secret, used only here and never printed.
+on:
+  push:
+    branches: ['bench/**']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ai-benchmark
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Get the project
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check the questions and the test library
+        run: node bench/build-questions.mjs && git diff --exit-code bench/questions.jsonl
+      - name: Run the benchmark
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: node bench/ci.mjs
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-results-${{ github.run_id }}
+          path: bench/results/
+          if-no-files-found: warn
+          retention-days: 90
