@@ -1,1 +1,1 @@
-{"mode": "run", "label": "pilot", "file": "dev.jsonl", "concurrency": 2, "budget": 3}
+{"mode": "grade", "runs": {"before": "50496498009", "after": [{"run": "50500069811", "file": "after.json"}, {"run": "50501676241", "file": "after-rest.json"}]}}
