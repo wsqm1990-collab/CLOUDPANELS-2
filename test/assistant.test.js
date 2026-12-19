@@ -286,3 +286,34 @@ test('an account without page reading goes on with the search alone, then withou
   assert.equal(await askAssistant({ key: 'k', system: 's', fetchImpl, messages: [{ role: 'user', text: 'oi' }] }), 'Oi.');
   assert.deepEqual(requests.map(body => (body.tools || []).map(tool => tool.name).join()), ['web_search,web_fetch', 'web_search']);
 });
+
+import { tipsTools, tipsPrompt, tipsRequest } from '../src/assistant.js';
+import { looksBig, needsTips } from '../src/collection-order.js';
+
+test('tips for a collection already made: only its big volumes, only its own comics, the order untouched', () => {
+  const MB = 1024 * 1024;
+  const comics = [
+    { id: 'o1', name: 'X-Men Omnibus Vol 2.cbr', size: 900 * MB, path: 'Marvel/X-Men', source: 'mega', format: 'cbr', metadata: { title: 'X-Men Omnibus Vol 2' } },
+    { id: 'i1', name: 'Uncanny X-Men 146.cbr', size: 40 * MB, path: 'Marvel/X-Men', source: 'mega', format: 'cbr', metadata: { title: 'Uncanny X-Men 146' } },
+    { id: 'x1', name: 'Other.cbz', size: 30 * MB, path: 'Other', source: 'mega', format: 'cbz', metadata: { title: 'Other' } },
+  ];
+  const state = { comics, progress: { i1: { status: 'finished', page: 21, pageCount: 22 } } };
+  const index = buildLibraryIndex(state, { folderOf: c => c.path.split('/').join(' / ') });
+  const collection = { id: 'col', name: 'Days of Future Past', ordered: true, comicIds: ['o1', 'i1'], missing: [{ title: 'Uncanny X-Men #142', before: 'i1' }], notes: {} };
+  const request = tipsRequest(collection, index, { comicsById: new Map(comics.map(c => [c.id, c])), progress: state.progress });
+  assert.match(request, /^Coleção: Days of Future Past\nItens, na ordem:\n1\. \[\[c1\]\] X-Men Omnibus Vol 2 \(arquivo: X-Men Omnibus Vol 2\.cbr\) — pasta: Marvel \/ X-Men — 900 MB\n2\. \(não está na biblioteca\) Uncanny X-Men #142\n3\. \[\[c2\]\] Uncanny X-Men 146 .*— 40 MB — 22 páginas/);
+  let saved = null;
+  const tools = tipsTools(index, collection, { onTips: notes => { saved = notes; } });
+  const answer = tools.set_reading_tips.run({ tips: [{ ref: 'c1', note: 'Só os capítulos 8 a 12.', chapter: '8', page: 186 }, { ref: '[[c2]]', note: '  ' }, { ref: 'c3', note: 'not in this collection' }, { ref: 'c2', note: 'Leia inteira.', noteSure: false }] });
+  assert.deepEqual(saved, { o1: { text: 'Só os capítulos 8 a 12.', chapter: '8', page: 186 }, i1: { text: 'Leia inteira.', doubtful: true } });
+  assert.match(answer, /^Dicas gravadas: 2\. Ignorados \(não são desta coleção\): c3\./);
+  tools.set_reading_tips.run({ tips: [] }); assert.deepEqual(saved, {}, 'an empty list is an answer too: nothing big');
+  assert.match(tipsPrompt('pt-BR'), /A ordem e os itens da coleção não mudam/); assert.match(tipsPrompt('pt-BR'), /português do Brasil/);
+  assert.match(tipsPrompt('en'), /inglês \(English\)/); assert.match(tipsPrompt('en'), /set_reading_tips uma vez só/);
+  // What counts as big, and which collections still need tips.
+  assert.equal(looksBig(comics[0]), true, 'a big file'); assert.equal(looksBig(comics[1]), false);
+  assert.equal(looksBig({ name: 'Saga TPB 01.cbz', size: 50 * MB }), true); assert.equal(looksBig({ name: 'Uncanny X-Men v1 141.cbr', size: 40 * MB }), false, 'a volume number alone is not enough');
+  assert.equal(looksBig({ name: 'Batman - Capa Dura.cbz', size: 10 }), true); assert.equal(looksBig({ name: 'a.cbz', size: 10 }, 180), true, 'many pages');
+  assert.equal(needsTips(collection), true); assert.equal(needsTips({ ...collection, tipsAt: '2026-12-19T10:00:00.000Z' }), false);
+  assert.equal(needsTips({ ...collection, notes: { o1: { text: 'x' } } }), false); assert.equal(needsTips({ ...collection, ordered: false }), false);
+});

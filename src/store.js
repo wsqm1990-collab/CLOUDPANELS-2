@@ -39,6 +39,8 @@ const withChecks = (entry, value) => {
   if (sources.length) entry.sources = sources; else delete entry.sources;
   if (doubtful.length) entry.doubtful = doubtful; else delete entry.doubtful;
   if (Object.keys(notes).length) entry.notes = notes; else delete entry.notes;
+  // When its big volumes were last looked at for reading tips.
+  if (typeof value?.tipsAt === 'string' && Number.isFinite(Date.parse(value.tipsAt))) entry.tipsAt = value.tipsAt; else delete entry.tipsAt;
   return entry;
 };
 // Collections deleted here: their id and when, the newest kept.
@@ -506,6 +508,12 @@ export class LibraryStore {
     value.updatedAt = now();
     this.save(); return this.state.collections.find(c => c.id === id);
   }
+  /** The reading tips of a reading order's big volumes, written for it after it was made (its order stays). */
+  setCollectionTips(id, notes = {}) {
+    const value = this.state.collections.find(c => c.id === id && c.ordered); if (!value) throw new Error('Collection not found.');
+    const at = now(); withChecks(value, { ...value, notes, tipsAt: at }); value.updatedAt = at;
+    this.save(); return value;
+  }
   /** He checked an issue of a reading order (or its reading tip) himself: it is no longer marked as doubtful. */
   confirmInCollection(id, { comicId = '', missingTitle = '', noteFor = '' } = {}) {
     const value = this.state.collections.find(c => c.id === id); if (!value) throw new Error('Collection not found.');
@@ -553,7 +561,7 @@ export class LibraryStore {
     this.save(); return applied;
   }
   /** A collection in its own reading order (made with the comics assistant): a new one, or the one `id` replaced. */
-  saveOrderedCollection({ id = '', name, comicIds, missing = [], sources = [], doubtful = [], notes = {} } = {}) {
+  saveOrderedCollection({ id = '', name, comicIds, missing = [], sources = [], doubtful = [], notes = {}, tipsChecked = false } = {}) {
     name = string(name, 160); if (!name) throw new Error('Name your collection.');
     if (!Array.isArray(comicIds)) throw new Error('Choose comics for this collection.');
     const known = new Set(this.state.comics.map(c => c.id)), listed = [...new Set(comicIds.filter(v => idValue(v)))];
@@ -565,7 +573,7 @@ export class LibraryStore {
       value = { id: newId('collection'), name, comicIds: [], createdAt: now() }; this.state.collections.push(value);
     }
     Object.assign(value, { name, comicIds: ids, ordered: true, missing: reanchorMissing(missingIssues(missing), listed, ids), updatedAt: now() });
-    withChecks(value, { sources, doubtful, notes });
+    withChecks(value, { sources, doubtful, notes, tipsAt: tipsChecked ? now() : value.tipsAt });
     this.save(); return this.state.collections.find(c => c.id === value.id);
   }
   related(id, limit = 6) {
