@@ -202,9 +202,11 @@ export function proposeCollection(input, { byRef, comicsById, collections = [] }
     const same = (Array.isArray(collections) ? collections : []).find(collection => fold(collection.name) === fold(name));
     if (same) return { error: `Já existe a coleção "${same.name}" (${same.comicIds.length} revistas). Para mudá-la, chame de novo com replace: "${same.name}" e a ordem nova completa; para criar outra, use um nome diferente.` };
   }
-  const comicIds = [], missing = [], unknown = [], repeated = [], doubtful = [], seen = new Set(), notes = {};
+  const comicIds = [], missing = [], unknown = [], repeated = [], doubtful = [], extras = [], seen = new Set(), notes = {};
   let waiting = [];
   const unsure = item => item && typeof item === 'object' && (item.sure === false || item.sure === 'false');
+  // Complements (prelude, epilogue, tie-in): he chooses on the card whether they go in.
+  const extra = item => item && typeof item === 'object' && /^(extra|complement|optional)$/i.test(String(item.kind || ''));
   for (const item of order) {
     const ref = typeof item === 'string' ? item : item?.ref;
     if (ref) {
@@ -214,20 +216,37 @@ export function proposeCollection(input, { byRef, comicsById, collections = [] }
       if (seen.has(id)) { repeated.push(code); continue; }
       seen.add(id); comicIds.push(id);
       if (unsure(item)) doubtful.push(id);
+      if (extra(item)) extras.push(id);
       const note = typeof item === 'object' ? cleanNote({ text: item.note, chapter: item.chapter, page: item.page, doubtful: item.noteSure === false || item.noteSure === 'false' }) : null;
       if (note) notes[id] = note;
       for (const entry of waiting) missing.push({ ...entry, before: id });
       waiting = [];
     } else if (typeof item?.missing === 'string' && clean(item.missing, 200)) {
-      if (missing.length + waiting.length < MAX_MISSING) waiting.push({ title: clean(item.missing, 200), ...(unsure(item) ? { doubtful: true } : {}) });
+      if (missing.length + waiting.length < MAX_MISSING) waiting.push({ title: clean(item.missing, 200), ...(unsure(item) ? { doubtful: true } : {}), ...(extra(item) ? { extra: true } : {}) });
     }
   }
-  for (const entry of waiting) missing.push({ title: entry.title, before: '', ...(entry.doubtful ? { doubtful: true } : {}) });
-  // Keep the key order of the stored entries (title, before, doubtful).
-  for (let i = 0; i < missing.length; i++) { const { title, before, doubtful: maybe } = missing[i]; missing[i] = { title, before, ...(maybe ? { doubtful: true } : {}) }; }
+  for (const entry of waiting) missing.push({ title: entry.title, before: '', ...(entry.doubtful ? { doubtful: true } : {}), ...(entry.extra ? { extra: true } : {}) });
+  // Keep the key order of the stored entries (title, before, doubtful, extra).
+  for (let i = 0; i < missing.length; i++) { const { title, before, doubtful: maybe, extra: optional } = missing[i]; missing[i] = { title, before, ...(maybe ? { doubtful: true } : {}), ...(optional ? { extra: true } : {}) }; }
   if (unknown.length) return { error: `Estes códigos não são de revistas da biblioteca: ${unknown.slice(0, 20).join(', ')}. Use só os códigos [[cN]] que as ferramentas mostram; edições que ele não tem vão como {"missing":"Título #N"}.` };
   if (!comicIds.length) return { error: 'A ordem não tem nenhuma revista da biblioteca. Uma coleção precisa de pelo menos uma.' };
-  return { proposal: { name, comicIds, missing, replaceId: target?.id || '', replaceName: target?.name || '', repeated, sources: proposalSources(input?.sources), doubtful, notes } };
+  return { proposal: { name, comicIds, missing, replaceId: target?.id || '', replaceName: target?.name || '', repeated, sources: proposalSources(input?.sources), doubtful, notes, ...(extras.length ? { extras } : {}) } };
+}
+
+/**
+ * The proposal without its complements, for "Only essentials": a missing
+ * issue placed before a complement moves to the next comic that stays.
+ */
+export function essentialsOnly(proposal) {
+  const extras = new Set(Array.isArray(proposal?.extras) ? proposal.extras : []);
+  const all = Array.isArray(proposal?.comicIds) ? proposal.comicIds : [];
+  const comicIds = all.filter(id => !extras.has(id));
+  const nextKept = id => { for (let at = all.indexOf(id) + 1; at < all.length; at++) if (!extras.has(all[at])) return all[at]; return ''; };
+  const missing = (Array.isArray(proposal?.missing) ? proposal.missing : []).filter(entry => !entry?.extra)
+    .map(entry => extras.has(entry.before) ? { ...entry, before: nextKept(entry.before) } : entry);
+  const kept = new Set(comicIds), notes = {};
+  for (const [id, note] of Object.entries(proposal?.notes || {})) if (kept.has(id)) notes[id] = note;
+  return { ...proposal, comicIds, missing, doubtful: (proposal?.doubtful || []).filter(id => kept.has(id)), notes, extras: [] };
 }
 /** The pages a reading order was checked in: up to 8 web addresses (http or https). */
 export function proposalSources(value) {
@@ -249,9 +268,11 @@ export function cleanProposal(value) {
   const comicIds = Array.isArray(value.comicIds) ? [...new Set(value.comicIds.filter(id => typeof id === 'string' && id && id.length <= 180))].slice(0, MAX_ORDER) : [];
   if (!name || !comicIds.length) return null;
   const missing = (Array.isArray(value.missing) ? value.missing : []).filter(entry => entry && clean(entry.title, 200))
-    .slice(0, MAX_MISSING).map(entry => ({ title: clean(entry.title, 200), before: typeof entry.before === 'string' && entry.before.length <= 180 ? entry.before : '', ...(entry.doubtful === true ? { doubtful: true } : {}) }));
+    .slice(0, MAX_MISSING).map(entry => ({ title: clean(entry.title, 200), before: typeof entry.before === 'string' && entry.before.length <= 180 ? entry.before : '', ...(entry.doubtful === true ? { doubtful: true } : {}), ...(entry.extra === true ? { extra: true } : {}) }));
   const state = ['pending', 'created', 'updated', 'cancelled'].includes(value.state) ? value.state : 'pending';
   const held = new Set(comicIds), doubtful = [...new Set((Array.isArray(value.doubtful) ? value.doubtful : []).filter(id => held.has(id)))];
+  const extras = [...new Set((Array.isArray(value.extras) ? value.extras : []).filter(id => held.has(id)))];
   return { name, comicIds, missing, replaceId: typeof value.replaceId === 'string' ? value.replaceId.slice(0, 180) : '', replaceName: clean(value.replaceName, 160),
-    state, collectionId: typeof value.collectionId === 'string' ? value.collectionId.slice(0, 180) : '', sources: proposalSources(value.sources), doubtful, notes: cleanNotes(value.notes, comicIds) };
+    state, collectionId: typeof value.collectionId === 'string' ? value.collectionId.slice(0, 180) : '', sources: proposalSources(value.sources), doubtful, notes: cleanNotes(value.notes, comicIds),
+    ...(extras.length ? { extras } : {}), ...(value.onlyEssentials === true ? { onlyEssentials: true } : {}) };
 }
