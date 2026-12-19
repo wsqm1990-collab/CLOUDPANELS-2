@@ -1,7 +1,7 @@
 // Comics assistant: a conversational helper that knows the user's library and
 // reading history, powered by Claude through the user's own API key.
 // The key and the conversation stay on this device.
-import { collectionItems, findCollection, proposeCollection, cleanProposal } from './collection-order.js';
+import { collectionItems, findCollection, proposeCollection, cleanProposal, cleanNote } from './collection-order.js';
 
 const KEY_STORAGE = 'cloudpanels-ai-key';
 const CHAT_STORAGE = 'cloudpanels-ai-chat-v1';
@@ -355,6 +355,59 @@ export function comicDetailsTools(index, { readDetails } = {}) {
         const worker = async () => { while (next < refs.length) { const at = next++; lines[at] = await one(refs[at]); } };
         await Promise.all([worker(), worker(), worker()]);
         return lines.join('\n');
+      },
+    },
+  };
+}
+
+// ---- Reading tips for a collection already made ------------------------------
+// For reading orders made before tips existed: the AI looks at the big volumes
+// of one collection and writes what to read of each. Its order and its items
+// do not change; only the tips are written (set_reading_tips, once, at the end).
+const LANGUAGE_NAME = { 'pt-BR': 'português do Brasil', es: 'espanhol' };
+export function tipsPrompt(language = 'en') {
+  return `Você escreve dicas de leitura para uma coleção de quadrinhos que já está pronta, no app CloudPanels. A ordem e os itens da coleção não mudam: você só escreve as dicas.
+
+- Para cada item que for um volume grande que junta várias edições (omnibus, TPB, capa dura, encadernado, Deluxe, Absolute, coleção histórica, ou um arquivo de muitas páginas): descubra quais edições ele junta — pesquise na web e leia a página com web_fetch em fontes confiáveis (Metron, Grand Comics Database, Comic Book Herald, Complete Marvel Reading Order, o site da editora, as wikis da Fandom; para edições brasileiras, o Guia dos Quadrinhos) — e diga em note o que ler dele para esta coleção: só os capítulos ou edições que fazem parte dela (com os números das edições) ou "Leia inteira" quando o volume todo faz parte. Uma ou duas frases curtas.
+- Revista comum (uma edição só) fica sem dica. Não invente: se não tiver certeza de quais capítulos, marque noteSure: false.
+- Use read_comic_details nos volumes grandes: se ele mostrar onde começam os capítulos, informe chapter e page da parte a ler; senão, não informe page.
+- No fim, chame set_reading_tips uma vez só, com todas as dicas (uma lista vazia se não houver volume grande). Depois, responda só "Pronto."
+- Escreva as dicas em ${LANGUAGE_NAME[language] || 'inglês (English)'}.`;
+}
+/** What the AI is told about the collection: its items in order, with what helps to spot a big volume. */
+export function tipsRequest(collection, index, { comicsById = new Map(), progress = {} } = {}) {
+  const refOf = new Map(index.entries.map(entry => [entry.id, entry])), mb = bytes => bytes >= 1024 * 1024 ? `${Math.round(bytes / (1024 * 1024))} MB` : '';
+  const lines = collectionItems(collection, comicsById).slice(0, 400).map(item => {
+    if (item.type !== 'comic') return `${item.position}. (não está na biblioteca) ${item.title}`;
+    const entry = refOf.get(item.comic.id), pages = progress[item.comic.id]?.pageCount;
+    const facts = [entry?.folder ? `pasta: ${entry.folder}` : '', mb(Number(item.comic.size) || 0), pages ? `${pages} páginas` : ''].filter(Boolean).join(' — ');
+    const tip = item.note ? ` — dica atual: ${item.note.text}` : '';
+    return `${item.position}. [[${entry?.ref || '?'}]] ${item.comic.metadata?.title || item.comic.name} (arquivo: ${item.comic.name})${facts ? ` — ${facts}` : ''}${tip}`;
+  });
+  return `Coleção: ${collection.name}${collection.sources?.length ? ` (ordem conferida em: ${collection.sources.map(s => s.title).join(', ')})` : ''}\nItens, na ordem:\n${lines.join('\n')}\n\nEscreva as dicas de leitura dos volumes grandes desta coleção.`;
+}
+export function tipsTools(index, collection, { onTips } = {}) {
+  const held = new Set(collection?.comicIds || []);
+  return {
+    set_reading_tips: {
+      definition: { name: 'set_reading_tips', description: 'Grava as dicas de leitura desta coleção, uma vez só, no fim: para cada volume grande, o que ler dele. Itens sem dica ficam de fora. A ordem da coleção não muda.',
+        input_schema: { type: 'object', properties: { tips: { type: 'array', description: 'Uma dica por volume grande.', items: { type: 'object', properties: {
+          ref: { type: 'string', description: 'Código da revista na coleção, como c12.' },
+          note: { type: 'string', description: 'O que ler dele para esta coleção, em uma ou duas frases curtas.' },
+          chapter: { type: 'string', description: 'O capítulo onde começa a parte a ler, como "8".' },
+          page: { type: 'integer', description: 'A página onde começa a parte a ler (1 = a primeira). Só quando read_comic_details mostrou onde começam os capítulos; nunca estime.' },
+          noteSure: { type: 'boolean', description: 'false quando não tem certeza de quais capítulos ler.' } }, required: ['ref', 'note'] } } }, required: ['tips'] } },
+      run(input = {}) {
+        const notes = {}, ignored = [];
+        for (const tip of Array.isArray(input.tips) ? input.tips.slice(0, 400) : []) {
+          const code = String(tip?.ref ?? '').replace(/[[\]\s]/g, ''), id = index.byRef.get(code);
+          if (!id || !held.has(id)) { if (code) ignored.push(code); continue; }
+          const note = cleanNote({ text: tip.note, chapter: tip.chapter, page: tip.page, doubtful: tip.noteSure === false || tip.noteSure === 'false' });
+          if (note) notes[id] = note;
+        }
+        onTips?.(notes);
+        const count = Object.keys(notes).length;
+        return `Dicas gravadas: ${count}.${ignored.length ? ` Ignorados (não são desta coleção): ${ignored.join(', ')}.` : ''} Responda só "Pronto."`;
       },
     },
   };

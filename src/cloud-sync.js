@@ -169,7 +169,8 @@ function cleanDocument(value) {
 // place in `comics` it comes before, -1 at the end), sources?: [{ title, url }]
 // (where a reading order was checked), doubtful?: [places in `comics` not
 // confirmed there], notes?: [{ at, text, chapter?, page?, doubtful? }] (what to
-// read in a big volume, at its place in `comics`), createdAt, updatedAt } or
+// read in a big volume, at its place in `comics`), tipsAt? (when its big
+// volumes were looked at for tips), createdAt, updatedAt } or
 // { deleted: true, updatedAt } } }. The newest version of each one wins. A
 // collection missing from the document is not deleted (an older version of
 // the app leaves them out): only a deletion says so.
@@ -196,7 +197,7 @@ function cleanCollections(value) {
       const at = note?.at, clean = Number.isInteger(at) && at >= 0 && at < comics.length && !placed.has(at) ? cleanNote(note) : null;
       if (clean) { placed.add(at); notes.push({ at, ...clean }); }
     }
-    out[id] = { name, comics, ordered: entry.ordered === true, missing, ...(sources.length ? { sources } : {}), ...(doubtful.length ? { doubtful } : {}), ...(notes.length ? { notes } : {}), createdAt: isTime(entry.createdAt) ? entry.createdAt : entry.updatedAt, updatedAt: entry.updatedAt };
+    out[id] = { name, comics, ordered: entry.ordered === true, missing, ...(sources.length ? { sources } : {}), ...(doubtful.length ? { doubtful } : {}), ...(notes.length ? { notes } : {}), ...(isTime(entry.tipsAt) ? { tipsAt: entry.tipsAt } : {}), createdAt: isTime(entry.createdAt) ? entry.createdAt : entry.updatedAt, updatedAt: entry.updatedAt };
   }
   return out;
 }
@@ -220,10 +221,11 @@ function localCollection(id, entry, index) {
   const notes = {};
   if (entry.ordered) for (const { at, ...note } of entry.notes || []) if (found[at] && !notes[found[at]]) notes[found[at]] = note;
   if (Object.keys(notes).length) value.notes = notes;
+  if (entry.ordered && entry.tipsAt) value.tipsAt = entry.tipsAt;
   return value;
 }
 const sortedNotes = notes => Object.keys(notes || {}).sort().map(id => [id, notes[id]]);
-const checks = c => c.ordered ? [c.missing || [], c.sources || [], c.doubtful || [], sortedNotes(c.notes)] : [];
+const checks = c => c.ordered ? [c.missing || [], c.sources || [], c.doubtful || [], sortedNotes(c.notes), c.tipsAt || ''] : [];
 const sameCollection = (a, b) => JSON.stringify([a.name, a.comicIds, Boolean(a.ordered), checks(a)]) === JSON.stringify([b.name, b.comicIds, Boolean(b.ordered), checks(b)]);
 
 /** Collections from other devices to take: [{ type: 'put', value } | { type: 'delete', id, at }]. */
@@ -263,6 +265,7 @@ function mergeCollections(state, document) {
     if (doubtful.length) shared[collection.id].doubtful = doubtful;
     const notes = collection.ordered ? Object.entries(collection.notes || {}).filter(([id]) => place.has(id)).map(([id, note]) => ({ at: place.get(id), ...cleanNote(note) })).filter(note => note.text).sort((a, b) => a.at - b.at) : [];
     if (notes.length) shared[collection.id].notes = notes;
+    if (collection.ordered && isTime(collection.tipsAt)) shared[collection.id].tipsAt = collection.tipsAt;
     changed++;
   }
   for (const gone of state?.deletedCollections || []) {

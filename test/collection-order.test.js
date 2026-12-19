@@ -243,3 +243,24 @@ test('a backup with a broken reading-order collection is cleaned, not lost', () 
   assert.deepEqual(order.comicIds, ['b', 'a']); assert.deepEqual(order.missing, [{ title: 'Gap', before: 'b' }, { title: 'Bad', before: '' }]);
   assert.equal(plain.ordered, undefined); assert.equal(plain.missing, undefined);
 });
+
+test('tips written later for a reading order: kept with when they were looked at, in backups; new orders come looked at', () => {
+  const storage = memory(), s = new LibraryStore({ storage });
+  s.upsertComics([comic('id-a'), comic('id-b')]);
+  const old = s.saveOrderedCollection({ name: 'Old saga', comicIds: ['id-a', 'id-b'] });
+  assert.equal(old.tipsAt, undefined, 'made before tips: not looked at');
+  const before = [...old.comicIds];
+  const tipped = s.setCollectionTips(old.id, { 'id-a': { text: 'Leia inteira.' }, 'gone': { text: 'x' } });
+  assert.deepEqual(tipped.notes, { 'id-a': { text: 'Leia inteira.' } }); assert.ok(Date.parse(tipped.tipsAt) > 0);
+  assert.deepEqual(tipped.comicIds, before, 'the order is untouched');
+  const restored = new LibraryStore({ storage: memory() }); restored.importBackup(s.exportBackup());
+  assert.equal(restored.state.collections.find(c => c.id === old.id).tipsAt, tipped.tipsAt);
+  // Nothing big: looked at, no tips.
+  const plain = s.setCollectionTips(s.saveOrderedCollection({ name: 'Plain', comicIds: ['id-b'] }).id, {});
+  assert.equal(plain.notes, undefined); assert.ok(plain.tipsAt);
+  // A new proposal is made with tips in mind; saving it again keeps the mark.
+  const fresh = s.saveOrderedCollection({ name: 'New', comicIds: ['id-a'], tipsChecked: true });
+  assert.ok(fresh.tipsAt);
+  assert.equal(s.saveOrderedCollection({ id: fresh.id, name: 'New', comicIds: ['id-a', 'id-b'] }).tipsAt, fresh.tipsAt);
+  assert.throws(() => s.setCollectionTips('nope', {}));
+});

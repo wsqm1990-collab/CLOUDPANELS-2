@@ -289,6 +289,14 @@ test('reading tips go to the other device by place, and a confirmed tip comes ba
   ipadLibrary.confirmInCollection(saga.id, { noteFor: 'mega:x:A' }); at(ipadLibrary, saga.id, '2099-01-01T00:00:00.000Z');
   await syncReadingPositions({ cloud: ipad, store: ipadLibrary }); await syncReadingPositions({ cloud: phone, store: phoneLibrary });
   assert.deepEqual(phoneLibrary.state.collections.find(c => c.id === saga.id).notes, { 'mega:A': { text: 'Só os capítulos 8 a 12.', chapter: '8', page: 186 } });
+  // Tips written later on one device: the other device has them, and is not offered them again.
+  const old = phoneLibrary.saveOrderedCollection({ name: 'Old saga', comicIds: ['mega:A', 'mega:B'] });
+  await syncReadingPositions({ cloud: phone, store: phoneLibrary }); await syncReadingPositions({ cloud: ipad, store: ipadLibrary });
+  assert.equal(ipadLibrary.state.collections.find(c => c.id === old.id).tipsAt, undefined);
+  const tipped = ipadLibrary.setCollectionTips(old.id, { 'mega:x:A': { text: 'Leia inteira.' } }); at(ipadLibrary, old.id, '2099-02-01T00:00:00.000Z');
+  await syncReadingPositions({ cloud: ipad, store: ipadLibrary }); await syncReadingPositions({ cloud: phone, store: phoneLibrary });
+  const there = phoneLibrary.state.collections.find(c => c.id === old.id);
+  assert.equal(there.tipsAt, tipped.tipsAt); assert.deepEqual(there.notes, { 'mega:A': { text: 'Leia inteira.' } });
 });
 
 test('a collection changed on one device changes on the other; a deletion goes too and does not come back', async () => {

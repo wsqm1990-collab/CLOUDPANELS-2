@@ -160,6 +160,18 @@ export function cleanNote(value) {
   if (value.doubtful === true) note.doubtful = true;
   return note;
 }
+// A comic that may be a big volume (worth a reading tip): a collected-edition
+// word in its name, a big file, or many pages (when known). Volume numbers
+// alone ("v2", "Vol. 3") are not enough: single issues carry them too.
+const BIG_NAME = /(?:^|[^a-z0-9])(?:omnibus|tpb|trade[\s_-]*paperback|hc|hardcover|capa[\s_-]*dura|deluxe|absolute|encadernad[oa]s?|cole[cç][aã]o[\s_-]*hist[oó]rica|biblioteca[\s_-]*hist[oó]rica|compendium|comp[eê]ndio|epic[\s_-]*collection|masterworks|essential|showcase[\s_-]*presents|library[\s_-]*edition|definitive|edi[cç][aã]o[\s_-]*definitiva|complete[\s_-]*collection|cole[cç][aã]o[\s_-]*completa|integral|antologia|anthology)(?:$|[^a-z0-9])/i;
+export function looksBig(comic, pageCount = 0) {
+  if (Number(pageCount) >= 60) return true;
+  if (Number(comic?.size) >= 120 * 1024 * 1024) return true;
+  return BIG_NAME.test(`${comic?.name || ''} ${comic?.metadata?.title || ''}`);
+}
+/** A reading order made before tips existed (never looked at for them). */
+export const needsTips = collection => Boolean(collection?.ordered && !collection.tipsAt && !Object.keys(collection.notes || {}).length);
+
 /** A collection's tips, only for comics it holds ({ [comicId]: note }). */
 export function cleanNotes(value, comicIds = []) {
   const held = new Set(comicIds), out = {};
