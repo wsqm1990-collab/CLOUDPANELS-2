@@ -1,1 +1,1 @@
-{"mode": "run", "label": "pilot", "file": "dev.jsonl", "concurrency": 2, "budget": 3}
+{"mode": "browser", "script": "test/e2e/volume-reading.real.cjs", "data": "results/volume-real.json"}
