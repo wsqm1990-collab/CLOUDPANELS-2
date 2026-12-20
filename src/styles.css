@@ -901,5 +901,10 @@ body { -webkit-touch-callout: none; -webkit-text-size-adjust: 100%; }
 .tips-offer .row{margin-top:2px}
 .tips-offer.is-running h3::before{content:'';display:inline-block;width:10px;height:10px;margin-right:8px;border:2px solid var(--lime,#c5ef62);border-right-color:transparent;border-radius:50%;vertical-align:-1px;animation:tips-spin .8s linear infinite}
 @keyframes tips-spin{to{transform:rotate(360deg)}}
-.tips-one{display:inline-flex;align-items:center;min-height:36px;margin:-8px 0 14px;font-size:13px;font-weight:650;color:var(--lime,#c5ef62)}
+.tips-one{display:inline-flex;align-items:center;min-height:36px;max-width:100%;margin:-8px 0 14px;font-size:13px;font-weight:650;color:var(--lime,#c5ef62);text-align:left;overflow-wrap:anywhere}
 .tips-one[disabled]{opacity:.6}
+/* A big volume's detailed tips (read that volume alone), under its tip in a collection. */
+.tip-detail{display:flex;flex-wrap:wrap;align-items:center;gap:0 14px;margin-top:4px}
+.tip-detail .text-button{min-height:40px;padding:6px 0;font-size:11px;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.tip-detail-button[disabled]{opacity:.6}
+.tip-detail-stop{color:var(--muted)!important}

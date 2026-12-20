@@ -330,7 +330,7 @@ export function comicDetailsTools(index, { readDetails } = {}) {
     const size = megabytes(entry.size);
     try {
       const found = await readDetails(id);
-      if (!found) return `[[${ref}]] ${entry.name}${size ? ` (${size})` : ''}: este formato não tem ficha legível (só arquivos CBZ têm); para as páginas de um volume grande, use read_volume nele.`;
+      if (!found) return `[[${ref}]] ${entry.name}${size ? ` (${size})` : ''}: este formato não tem ficha legível (só arquivos CBZ têm).`;
       const parts = fields.filter(([, key]) => found[key]).map(([label, key]) => `${label}: ${String(found[key]).slice(0, 160)}`);
       if (found.pages) parts.push(`Páginas: ${found.pages}`);
       if (size) parts.push(size);
@@ -338,7 +338,7 @@ export function comicDetailsTools(index, { readDetails } = {}) {
       // Where its chapters start, when the file itself says so (for the tips' page).
       const chapters = Array.isArray(found.chapters) ? found.chapters : [];
       if (chapters.length) lines.push(`   Capítulos (página onde começa): ${chapters.slice(0, 80).map((c, i) => `${i + 1}) pág. ${c.page} — ${String(c.label).slice(0, 80)}`).join('; ')}${chapters.length > 80 ? `; … e mais ${chapters.length - 80}` : ''}`);
-      else if (found.pages >= 60) lines.push('   O arquivo não marca onde começa cada capítulo: para as páginas exatas, use read_volume nele.');
+      else if (found.pages >= 60) lines.push('   O arquivo não marca onde começa cada capítulo.');
       return lines.join('\n');
     } catch (error) {
       if (error?.name === 'AbortError') throw error;
@@ -372,21 +372,48 @@ export function tipsPrompt(language = 'en') {
 
 - Para cada item que for um volume grande que junta várias edições (omnibus, TPB, capa dura, encadernado, Deluxe, Absolute, coleção histórica, ou um arquivo de muitas páginas): descubra quais edições ele junta — pesquise na web e leia a página com web_fetch em fontes confiáveis (Metron, Grand Comics Database, Comic Book Herald, Complete Marvel Reading Order, o site da editora, as wikis da Fandom; para edições brasileiras, o Guia dos Quadrinhos) — e diga em note o que ler dele para esta coleção: só os capítulos ou edições que fazem parte dela (com os números das edições) ou "Leia inteira" quando o volume todo faz parte. Uma ou duas frases curtas.
 - Revista comum (uma edição só) fica sem dica. Decida você quais capítulos ler, juntando o que já sabe com a pesquisa; nunca invente.
-- Para as páginas exatas, use read_volume no volume: ele lê o arquivo página por página e diz em que página começa e termina cada edição dentro dele (na primeira vez leva alguns minutos; depois é na hora). Use-o só nos volumes de que ele deve ler uma parte (para "Leia inteira" não precisa). Com o mapa, informe em chapter a edição onde começa a parte a ler (como "Uncanny X-Men #141"), em page a primeira página dela e em endPage a última página da parte; e diga as páginas na note (por exemplo "Leia as págs. 186 a 233: Uncanny X-Men #141 e #142"). Sem mapa, não informe page.
+- Páginas: informe page só quando o pedido trouxer o mapa do volume (lido do próprio arquivo, página por página) ou quando read_comic_details mostrar onde começam os capítulos do arquivo. Com o mapa, informe em chapter a edição onde começa a parte a ler (como "Uncanny X-Men #141"), em page a primeira página dela e em endPage a última página da parte; e diga as páginas na note (por exemplo "Leia as págs. 186 a 233: Uncanny X-Men #141 e #142"). Sem isso, dê a dica geral (quais edições ler), sem page: nunca estime páginas.
 - No fim, chame set_reading_tips uma vez só, com todas as dicas (uma lista vazia se não houver volume grande). Depois, responda só "Pronto."
 - Escreva as dicas em ${LANGUAGE_NAME[language] || 'inglês (English)'}.`;
 }
 /** What the AI is told about the collection: its items in order, with what helps to spot a big volume. */
-export function tipsRequest(collection, index, { comicsById = new Map(), progress = {} } = {}) {
+export function tipsRequest(collection, index, { comicsById = new Map(), progress = {}, maps = new Map() } = {}) {
   const refOf = new Map(index.entries.map(entry => [entry.id, entry])), mb = bytes => bytes >= 1024 * 1024 ? `${Math.round(bytes / (1024 * 1024))} MB` : '';
   const lines = collectionItems(collection, comicsById).slice(0, 400).map(item => {
     if (item.type !== 'comic') return `${item.position}. (não está na biblioteca) ${item.title}`;
     const entry = refOf.get(item.comic.id), pages = progress[item.comic.id]?.pageCount;
     const facts = [entry?.folder ? `pasta: ${entry.folder}` : '', mb(Number(item.comic.size) || 0), pages ? `${pages} páginas` : ''].filter(Boolean).join(' — ');
     const tip = item.note ? ` — dica atual: ${item.note.text}` : '';
-    return `${item.position}. [[${entry?.ref || '?'}]] ${item.comic.metadata?.title || item.comic.name} (arquivo: ${item.comic.name})${facts ? ` — ${facts}` : ''}${tip}`;
+    // A volume already read on this device: its map comes along, at no cost.
+    const map = maps.get(item.comic.id), mapLines = map ? `\n   Mapa do volume (já lido do arquivo): ${volumeMapText(map).replace(/\n/g, '\n   ')}` : '';
+    return `${item.position}. [[${entry?.ref || '?'}]] ${item.comic.metadata?.title || item.comic.name} (arquivo: ${item.comic.name})${facts ? ` — ${facts}` : ''}${tip}${mapLines}`;
   });
   return `Coleção: ${collection.name}${collection.sources?.length ? ` (ordem conferida em: ${collection.sources.map(s => s.title).join(', ')})` : ''}\nItens, na ordem:\n${lines.join('\n')}\n\nEscreva as dicas de leitura dos volumes grandes desta coleção.`;
+}
+// ---- A detailed tip for one volume of a collection ---------------------------
+// He asks for it on the volume itself: the app reads that volume page by page
+// (its map: where each issue starts and ends) and the AI rewrites its tip with
+// the exact pages. Nothing else in the collection changes.
+export function detailTipPrompt(language = 'en') {
+  return `Você escreve a dica de leitura detalhada de UM volume de uma coleção de quadrinhos que já está pronta, no app CloudPanels. A ordem e os itens da coleção não mudam: você só reescreve a dica deste volume.
+
+- O pedido traz a coleção na ordem, o volume (marcado com ►), a dica atual dele e o mapa do volume: em que página começa e termina cada edição, lido do próprio arquivo, página por página. As páginas do mapa são as certas.
+- Decida quais edições do volume fazem parte desta coleção, pela ordem da coleção, pela dica atual e pelo que você sabe (pesquise na web só se precisar). Quem decide é você; nunca invente.
+- Chame set_reading_tips uma vez só, com uma dica só, para este volume: em note, as páginas exatas e as edições, em uma ou duas frases curtas (por exemplo "Leia as págs. 186 a 233: Uncanny X-Men #141 e #142."); em chapter, a edição onde começa a parte a ler; em page, a primeira página dela; em endPage, a última página da parte.
+- Se a parte a ler tiver trechos separados, diga todos na note, com as páginas de cada um, e use em page e endPage as do primeiro trecho. Se a coleção usa o volume inteiro, diga "Leia inteira" com as páginas das edições (sem a abertura e o material extra).
+- Depois, responda só "Pronto."
+- Escreva a dica em ${LANGUAGE_NAME[language] || 'inglês (English)'}.`;
+}
+/** What the AI is told for one volume's detailed tip: the collection, the volume marked, its tip and its map. */
+export function detailTipRequest(collection, index, comic, mapText, { comicsById = new Map(), progress = {} } = {}) {
+  const refOf = new Map(index.entries.map(entry => [entry.id, entry]));
+  const lines = collectionItems(collection, comicsById).slice(0, 400).map(item => {
+    if (item.type !== 'comic') return `${item.position}. (não está na biblioteca) ${item.title}`;
+    const entry = refOf.get(item.comic.id), pages = progress[item.comic.id]?.pageCount, here = item.comic.id === comic.id;
+    return `${here ? '► ' : ''}${item.position}. [[${entry?.ref || '?'}]] ${item.comic.metadata?.title || item.comic.name}${pages ? ` — ${pages} páginas` : ''}${item.note ? ` — dica atual: ${item.note.text}` : ''}`;
+  });
+  const entry = refOf.get(comic.id);
+  return `Coleção: ${collection.name}${collection.sources?.length ? ` (ordem conferida em: ${collection.sources.map(s => s.title).join(', ')})` : ''}\nItens, na ordem:\n${lines.join('\n')}\n\nVolume: [[${entry?.ref || '?'}]] ${comic.metadata?.title || comic.name} (arquivo: ${comic.name})\nMapa do volume: ${mapText}\n\nEscreva a dica detalhada deste volume, com as páginas exatas.`;
 }
 export function tipsTools(index, collection, { onTips } = {}) {
   const held = new Set(collection?.comicIds || []);
@@ -477,7 +504,7 @@ Precisão — o mais importante:
 - Nas respostas com dados pesquisados, termine com uma linha "${sourcesLabel}:" e os links das páginas de referência que confirmaram os dados (as melhores, até quatro), no formato [nome da página](https://...). Use dados do MangaBaka com o link da série no MangaBaka.
 
 Revistas da biblioteca:
-- Quando ele perguntar em que página de um volume grande dele começa uma edição ou história, use read_volume nesse volume e responda com as páginas exatas.
+- Quando ele perguntar em que página de um volume grande dele começa uma edição ou história, use read_volume nesse volume e responda com as páginas exatas. Fora isso, não use read_volume: ler um volume leva minutos.
 - Quando ele perguntar qual revista ou arquivo dele é tal edição: ache todos os candidatos com search_library e list_folder (pode haver o mesmo título e o mesmo número em pastas de volumes diferentes), leia read_comic_details deles e compare série, volume (o ano em que a série começou), ano e editora com a edição que você confirmou na pesquisa. Responda com o código [[cN]] do arquivo certo e diga em que ele difere dos outros.
 
 Ordens de leitura exatas (para coleções e quando ele pedir uma ordem):
@@ -489,7 +516,7 @@ Ordens de leitura exatas (para coleções e quando ele pedir uma ordem):
 - Em propose_collection, mande em sources as páginas onde conferiu (título e endereço). A posição de cada edição é decisão sua: quando as fontes discordarem, fique com a ordem mais bem fundamentada (a ordem oficial da editora e o CMRO valem mais que os guias, e os guias mais que as wikis), junto com o que você sabe, e siga com ela. Nada fica para ele conferir.
 - Na resposta, diga numa frase quais fontes usou; se precisou decidir entre fontes, diga o que decidiu, com firmeza.
 - Se ele já corrigiu uma coleção à mão (veja com my_collections), mantenha as correções dele ao refazê-la, a não ser que ele peça o contrário.
-- Volumes grandes (omnibus, TPB, capa dura, encadernado, Deluxe, Absolute, coleção histórica, ou um arquivo de muitas páginas): pesquise quais edições o volume junta e, em note, diga o que ler dele para esta coleção — só os capítulos ou edições que fazem parte dela (com os números das edições) ou "Leia inteira" quando o volume todo faz parte. Revista comum fica sem note. Para as páginas exatas, use read_volume no volume: ele lê o arquivo página por página e diz em que página começa e termina cada edição dentro dele (na primeira vez leva alguns minutos; depois é na hora). Use-o só nos volumes de que ele deve ler uma parte (para "Leia inteira" não precisa). Com o mapa, informe em chapter a edição onde começa a parte a ler (como "Uncanny X-Men #141"), em page a primeira página dela e em endPage a última página da parte; e diga as páginas na note (por exemplo "Leia as págs. 186 a 233: Uncanny X-Men #141 e #142"). Sem mapa, não informe page. Quais edições ler é decisão sua.
+- Volumes grandes (omnibus, TPB, capa dura, encadernado, Deluxe, Absolute, coleção histórica, ou um arquivo de muitas páginas): pesquise quais edições o volume junta e, em note, diga o que ler dele para esta coleção — só os capítulos ou edições que fazem parte dela (com os números das edições) ou "Leia inteira" quando o volume todo faz parte. Revista comum fica sem note. Quais edições ler é decisão sua. Não leia os volumes para montar a coleção (read_volume leva minutos por volume): informe page só quando read_comic_details mostrar onde começam os capítulos do arquivo, ou quando você já tiver o mapa do volume nesta conversa (porque ele pediu as páginas exatas dele). Com o mapa, informe em chapter a edição onde começa a parte a ler (como "Uncanny X-Men #141"), em page a primeira página dela e em endPage a última página da parte; e diga as páginas na note (por exemplo "Leia as págs. 186 a 233: Uncanny X-Men #141 e #142"). Sem isso, não informe page: as páginas exatas ele pede depois, no botão de dicas detalhadas de cada revista da coleção.
 
 Regras:
 - Quando citar uma revista que está na biblioteca, use exatamente o código dela entre colchetes duplos, por exemplo [[c12]] — o app transforma isso num botão que abre a revista. Não invente códigos: use só os que aparecem no resumo ou nas ferramentas.
@@ -593,7 +620,7 @@ export function volumeTools(index, { readVolume } = {}) {
   const { entries, byRef } = index, comicsById = new Map(entries.map(entry => [entry.id, entry]));
   return {
     read_volume: {
-      definition: { name: 'read_volume', description: 'Lê um volume grande da biblioteca (omnibus, TPB, encadernado, coleção) página por página e devolve o mapa dele: em que página começa e termina cada edição (ou capítulo) e o material extra. Na primeira vez leva alguns minutos (o arquivo é lido inteiro); depois o mapa fica guardado e volta na hora. Use para dar as páginas exatas do que ler num volume. Um volume por vez.',
+      definition: { name: 'read_volume', description: 'Lê um volume grande da biblioteca (omnibus, TPB, encadernado, coleção) página por página e devolve o mapa dele: em que página começa e termina cada edição (ou capítulo) e o material extra. Na primeira vez leva alguns minutos (o arquivo é lido inteiro); depois o mapa fica guardado e volta na hora. Use só quando ele pedir as páginas exatas de um volume dele (nunca para montar coleções). Um volume por vez.',
         input_schema: { type: 'object', properties: { ref: { type: 'string', description: 'Código do volume, como c12.' } }, required: ['ref'] } },
       async run(input = {}) {
         const code = String(input.ref ?? '').replace(/[[\]\s]/g, ''), id = byRef.get(code), entry = id ? comicsById.get(id) : null;

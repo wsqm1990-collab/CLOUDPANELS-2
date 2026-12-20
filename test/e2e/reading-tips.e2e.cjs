@@ -70,9 +70,11 @@ async function openApp(browser, book) {
     check(/A ordem e os itens da coleção não mudam/.test(system) && /inglês \(English\)/.test(system), 'the AI is told the order stays and the app\'s language');
     check(/Coleção: Days of Future Past/.test(asked) && /\[\[c1\]\] X-Men Omnibus Vol 2 \(arquivo: X-Men Omnibus Vol 2\.cbz\) — pasta: Marvel \/ X-Men — 900 MB/.test(asked), 'the AI sees the collection\'s items, with what shows a big volume', asked);
     check(requests[0]?.tools?.some(tool => tool.name === 'set_reading_tips') && requests[0]?.tools?.some(tool => tool.name === 'read_comic_details') && requests[0]?.tools?.some(tool => tool.name === 'web_fetch'), 'it can read the files\' details and research the volumes');
+    check(!requests[0]?.tools?.some(tool => tool.name === 'read_volume'), 'and reads no volume page by page (that is each volume\'s Detailed tips)', JSON.stringify((requests[0]?.tools || []).map(tool => tool.name)));
     await page.click('.collection-card[aria-label="Days of Future Past"]'); await page.waitForTimeout(600);
     const tip = await page.locator('.order-grid [data-reading-tip]').allInnerTexts();
     check(tip.length === 1 && /Only chapters 2 and 3/.test(tip[0]) && /Open at chapter 2 · p\. 5/.test(tip[0]), 'the tip is under the omnibus, with its button', JSON.stringify(tip));
+    check(await page.locator('.order-grid [data-tip-detail]').count() === 1, 'only the big volume offers its detailed tips', await page.locator('.order-grid [data-tip-detail]').count());
     const order = await page.locator('.order-grid .comic-card .comic-title').allTextContents();
     check(JSON.stringify(order) === JSON.stringify(['X-Men Omnibus Vol 2', 'Uncanny X-Men 146']), 'the order did not change', JSON.stringify(order));
     check(/Update reading tips/.test(await page.locator('[data-tips-one]').innerText()), 'the collection offers to update its tips');

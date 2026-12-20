@@ -12,11 +12,12 @@ import {chapterStarts} from './chapters.js';
 import {streamToCbz,verifyCbz} from './convert.js';
 import {clearArchiveListings, openComic as openComicFile} from './reader.js';
 import {aloudEvents,interruptedListening,noteAloud} from './aloud-log.js';
-import {assistantStore,buildLibraryIndex,libraryBrief,libraryTools,collectionTools,comicDetailsTools,volumeTools,askWithImages,tipsTools,tipsPrompt,tipsRequest,systemPrompt,askAssistant,friendlyError,speechInputAvailable,listen,speak,stopSpeaking} from './assistant.js';
+import {assistantStore,buildLibraryIndex,libraryBrief,libraryTools,collectionTools,comicDetailsTools,volumeTools,askWithImages,tipsTools,tipsPrompt,tipsRequest,detailTipPrompt,detailTipRequest,systemPrompt,askAssistant,friendlyError,speechInputAvailable,listen,speak,stopSpeaking} from './assistant.js';
 import {filterComics, sortComics, formatBytes, statusOf, publicError, catalogAnswer, folderContents, isInsideFolder, comicFolderParts, upNextComics, nextComicInFolder, coverPicks, readFolderCandidates, tidyReport, tidyLines} from './app-helpers.js';
 import {collectionItems, essentialsOnly, nextInCollection, continueInCollection, nextInListedCollection, readingThrough, throughFromText, keepThrough, looksBig, needsTips} from './collection-order.js';
 import {sagaWheelCard, openSagaWheel} from './saga-wheel-view.js';
-import {VolumeMaps, mapVolume, drawSheet, drawCloseUp, VOLUME_SYSTEM} from './volume-map.js';
+import {VolumeMaps, mapVolume, volumeMapText, drawSheet, drawCloseUp, withTimeLimit, readPagesInLanes, VOLUME_SYSTEM} from './volume-map.js';
+import {createKeepAwake} from './keep-awake.js';
 import {PageThumbnails, pageThumbnailComicKey, createThumbnailWorker} from './page-thumbnails.js';
 
 const copy = {
@@ -68,9 +69,9 @@ Object.assign(copy.en,{megaConnecting:'Connecting to MEGA… the story opens in 
 Object.assign(copy['pt-BR'],{megaConnecting:'Conectando ao MEGA… a história abre em instantes.',resumeListening:'O celular fechou o CloudPanels enquanto ele lia em voz alta. Esta é a mesma página: toque em Ouvir para continuar.'});
 Object.assign(copy.es,{megaConnecting:'Conectando con MEGA… la historia se abre enseguida.',resumeListening:'El teléfono cerró CloudPanels mientras leía en voz alta. Esta es la misma página: toca Escuchar para seguir.'});
 // Reading-order collections (made with the comics assistant).
-Object.assign(copy.en,{orderCount:'{count} stories in reading order',orderMissing:'{count} not in your library',notInLibrary:'Not in your library',orderStart:'Start · #{n} {title}',orderContinue:'Continue · #{n} {title}',orderDone:'Everything here is read ✓',orderHint:'Opened from here, each comic goes on to the next one in this collection.',tidyTitle:'Organize MEGA',tidyDetail:'See the comics you already read that are still outside your read folder. Nothing is changed in MEGA.',tidyOpen:'See the list',tidySubtitle:'Only a list: you move the comics in MEGA yourself, whenever you like.',tidyReadFolder:'Read folder',tidyAuto:'Automatic (Read, Lidos…)',tidyNoReadFolder:'No folder named for read comics (like “Read” or “Lidos”) was found, so everything you finished is listed. You can choose one above once it exists.',tidySummary:'{count} read comics in {folders} folders',tidyWholeCount:'{count} folders read whole',tidyEmpty:'All tidy: every comic you finished is already in the read folder.',tidyReadOf:'{read} of {total} read',tidyWhole:'all read — you can move the whole folder',tidyWholeShort:'all read',tidyRoot:'MEGA main folder',tidyAfter:'After moving them in MEGA, tap “{refresh}” (in Settings) and this list updates. Your reading places go with the comics.',tidySend:'Send as PDF',tidyCopy:'Copy list',tidyCopied:'List copied.',tidySaved:'List saved as a PDF.',tidyMailBody:'The comics already read that are still outside the read folder in MEGA.',tidyFile:'organize-MEGA',tipsOfferTitle:'Reading tips for big volumes',tipsOfferText:'The AI can look at your {count} reading-order collections and add, under each omnibus, TPB or collected edition, what to read of it. The order stays the same. It costs a few cents per collection on your AI key.',tipsAdd:'Add tips',tipsNotNow:'Not now',tipsRunning:'Adding tips… collection {n} of {total}',tipsStop:'Stop',tipsAddOne:'Add reading tips',tipsUpdate:'Update reading tips',tipsWorking:'Adding reading tips…',tipsNeedKey:'This needs your AI key: add it in Assistant.',tipsDone:'Reading tips added: {tips} in {collections} collections.',tipsNone:'Done: no big volumes needed a tip.',tipsSomeFailed:'{count} could not be done now; they will be offered again.',tipsStopped:'Stopped. The rest will be offered again.',tipsFailed:'The tips could not be added now. Try again later.',whatToRead:'What to read',tipChapterPage:'chapter {chapter} · p. {page}',tipPages:'p. {page}–{end}',openAtLabel:'Open at {chapter} · p. {page}',volumeReading:'Reading {title}: page {done} of {total}…',volumeLooking:'Looking at the pages of {title}…',tipPage:'p. {page}',openAtChapter:'Open at chapter {chapter} · p. {page}',openAtPage:'Open at p. {page}',orderChecked:'Checked in:',orderEyebrow:'Reading order'});
-Object.assign(copy['pt-BR'],{orderCount:'{count} histórias na ordem de leitura',orderMissing:'{count} fora da sua biblioteca',notInLibrary:'Não está na sua biblioteca',orderStart:'Começar · #{n} {title}',orderContinue:'Continuar · #{n} {title}',orderDone:'Tudo daqui já foi lido ✓',orderHint:'Abrindo daqui, cada quadrinho segue para o próximo desta coleção.',tidyTitle:'Organizar o MEGA',tidyDetail:'Veja as revistas que você já leu e que ainda estão fora da sua pasta de lidos. Nada é mudado no MEGA.',tidyOpen:'Ver a lista',tidySubtitle:'É só uma lista: você move as revistas no MEGA quando quiser.',tidyReadFolder:'Pasta de lidos',tidyAuto:'Automática (Lidos, Lidas, Read…)',tidyNoReadFolder:'Não achei pasta com nome de lidos (como “Lidos” ou “Lidas”), então aparece tudo o que você terminou. Quando ela existir, dá para escolher acima.',tidySummary:'{count} revistas lidas em {folders} pastas',tidyWholeCount:'{count} pastas lidas inteiras',tidyEmpty:'Tudo em ordem: todas as revistas que você terminou já estão na pasta de lidos.',tidyReadOf:'{read} de {total} lidas',tidyWhole:'toda lida — dá para mover a pasta inteira',tidyWholeShort:'toda lida',tidyRoot:'Pasta principal do MEGA',tidyAfter:'Depois de mover no MEGA, toque em “{refresh}” (nos Ajustes) e a lista se atualiza. O ponto de leitura vai junto com as revistas.',tidySend:'Enviar em PDF',tidyCopy:'Copiar lista',tidyCopied:'Lista copiada.',tidySaved:'Lista salva em PDF.',tidyMailBody:'As revistas já lidas que ainda estão fora da pasta de lidos no MEGA.',tidyFile:'organizar-MEGA',tipsOfferTitle:'Dicas de leitura nos volumes grandes',tipsOfferText:'A IA pode olhar suas {count} coleções em ordem de leitura e colocar, embaixo de cada omnibus, TPB ou encadernado, o que ler dele. A ordem não muda. Custa alguns centavos por coleção na sua chave da IA.',tipsAdd:'Adicionar dicas',tipsNotNow:'Agora não',tipsRunning:'Adicionando dicas… coleção {n} de {total}',tipsStop:'Parar',tipsAddOne:'Adicionar dicas de leitura',tipsUpdate:'Atualizar dicas de leitura',tipsWorking:'Adicionando dicas de leitura…',tipsNeedKey:'Para isso, coloque a sua chave da IA no Assistente.',tipsDone:'Dicas de leitura adicionadas: {tips} em {collections} coleções.',tipsNone:'Pronto: nenhum volume grande precisou de dica.',tipsSomeFailed:'{count} não deram para fazer agora; serão oferecidas de novo.',tipsStopped:'Parado. O resto será oferecido de novo.',tipsFailed:'Não deu para adicionar as dicas agora. Tente mais tarde.',whatToRead:'O que ler',tipChapterPage:'capítulo {chapter} · pág. {page}',tipPage:'pág. {page}',openAtChapter:'Abrir no capítulo {chapter} · pág. {page}',tipPages:'págs. {page}–{end}',openAtLabel:'Abrir em {chapter} · pág. {page}',volumeReading:'Lendo {title}: página {done} de {total}…',volumeLooking:'Olhando as páginas de {title}…',openAtPage:'Abrir na pág. {page}',orderChecked:'Conferida em:',orderEyebrow:'Ordem de leitura'});
-Object.assign(copy.es,{orderCount:'{count} historias en orden de lectura',orderMissing:'{count} fuera de tu biblioteca',notInLibrary:'No está en tu biblioteca',orderStart:'Empezar · #{n} {title}',orderContinue:'Seguir · #{n} {title}',orderDone:'Todo lo de aquí ya está leído ✓',orderHint:'Abriendo desde aquí, cada cómic sigue con el siguiente de esta colección.',tidyTitle:'Organizar MEGA',tidyDetail:'Mira los cómics que ya leíste y que siguen fuera de tu carpeta de leídos. No se cambia nada en MEGA.',tidyOpen:'Ver la lista',tidySubtitle:'Es solo una lista: mueves los cómics en MEGA cuando quieras.',tidyReadFolder:'Carpeta de leídos',tidyAuto:'Automática (Leídos, Read…)',tidyNoReadFolder:'No encontré una carpeta con nombre de leídos (como “Leídos” o “Read”), así que aparece todo lo que terminaste. Cuando exista, puedes elegirla arriba.',tidySummary:'{count} cómics leídos en {folders} carpetas',tidyWholeCount:'{count} carpetas leídas enteras',tidyEmpty:'Todo en orden: todos los cómics que terminaste ya están en la carpeta de leídos.',tidyReadOf:'{read} de {total} leídos',tidyWhole:'toda leída — puedes mover la carpeta entera',tidyWholeShort:'toda leída',tidyRoot:'Carpeta principal de MEGA',tidyAfter:'Después de moverlos en MEGA, toca “{refresh}” (en Ajustes) y la lista se actualiza. El punto de lectura va con los cómics.',tidySend:'Enviar en PDF',tidyCopy:'Copiar lista',tidyCopied:'Lista copiada.',tidySaved:'Lista guardada en PDF.',tidyMailBody:'Los cómics ya leídos que siguen fuera de la carpeta de leídos en MEGA.',tidyFile:'organizar-MEGA',tipsOfferTitle:'Consejos de lectura en los volúmenes grandes',tipsOfferText:'La IA puede mirar tus {count} colecciones en orden de lectura y poner, debajo de cada ómnibus, TPB o tomo recopilatorio, qué leer de él. El orden no cambia. Cuesta unos centavos por colección en tu clave de IA.',tipsAdd:'Añadir consejos',tipsNotNow:'Ahora no',tipsRunning:'Añadiendo consejos… colección {n} de {total}',tipsStop:'Parar',tipsAddOne:'Añadir consejos de lectura',tipsUpdate:'Actualizar consejos de lectura',tipsWorking:'Añadiendo consejos de lectura…',tipsNeedKey:'Para esto, pon tu clave de IA en el Asistente.',tipsDone:'Consejos de lectura añadidos: {tips} en {collections} colecciones.',tipsNone:'Listo: ningún volumen grande necesitó consejo.',tipsSomeFailed:'{count} no se pudieron hacer ahora; se ofrecerán de nuevo.',tipsStopped:'Detenido. El resto se ofrecerá de nuevo.',tipsFailed:'No se pudieron añadir los consejos ahora. Inténtalo más tarde.',whatToRead:'Qué leer',tipChapterPage:'capítulo {chapter} · pág. {page}',tipPage:'pág. {page}',openAtChapter:'Abrir en el capítulo {chapter} · pág. {page}',tipPages:'págs. {page}–{end}',openAtLabel:'Abrir en {chapter} · pág. {page}',volumeReading:'Leyendo {title}: página {done} de {total}…',volumeLooking:'Mirando las páginas de {title}…',openAtPage:'Abrir en la pág. {page}',orderChecked:'Verificada en:',orderEyebrow:'Orden de lectura'});
+Object.assign(copy.en,{orderCount:'{count} stories in reading order',orderMissing:'{count} not in your library',notInLibrary:'Not in your library',orderStart:'Start · #{n} {title}',orderContinue:'Continue · #{n} {title}',orderDone:'Everything here is read ✓',orderHint:'Opened from here, each comic goes on to the next one in this collection.',tidyTitle:'Organize MEGA',tidyDetail:'See the comics you already read that are still outside your read folder. Nothing is changed in MEGA.',tidyOpen:'See the list',tidySubtitle:'Only a list: you move the comics in MEGA yourself, whenever you like.',tidyReadFolder:'Read folder',tidyAuto:'Automatic (Read, Lidos…)',tidyNoReadFolder:'No folder named for read comics (like “Read” or “Lidos”) was found, so everything you finished is listed. You can choose one above once it exists.',tidySummary:'{count} read comics in {folders} folders',tidyWholeCount:'{count} folders read whole',tidyEmpty:'All tidy: every comic you finished is already in the read folder.',tidyReadOf:'{read} of {total} read',tidyWhole:'all read — you can move the whole folder',tidyWholeShort:'all read',tidyRoot:'MEGA main folder',tidyAfter:'After moving them in MEGA, tap “{refresh}” (in Settings) and this list updates. Your reading places go with the comics.',tidySend:'Send as PDF',tidyCopy:'Copy list',tidyCopied:'List copied.',tidySaved:'List saved as a PDF.',tidyMailBody:'The comics already read that are still outside the read folder in MEGA.',tidyFile:'organize-MEGA',tipsOfferTitle:'Reading tips for big volumes',tipsOfferText:'The AI can look at your {count} reading-order collections and add, under each omnibus, TPB or collected edition, what to read of it. The order stays the same. It costs a few cents per collection on your AI key.',tipsAdd:'Add tips',tipsNotNow:'Not now',tipsRunning:'Adding tips… collection {n} of {total}',tipsStop:'Stop',tipsAddOne:'Add reading tips',tipsUpdate:'Update reading tips',tipsWorking:'Adding reading tips…',tipsNeedKey:'This needs your AI key: add it in Assistant.',tipsDone:'Reading tips added: {tips} in {collections} collections.',tipsNone:'Done: no big volumes needed a tip.',tipsSomeFailed:'{count} could not be done now; they will be offered again.',tipsStopped:'Stopped. The rest will be offered again.',tipsFailed:'The tips could not be added now. Try again later.',whatToRead:'What to read',tipChapterPage:'chapter {chapter} · p. {page}',tipPages:'p. {page}–{end}',openAtLabel:'Open at {chapter} · p. {page}',volumeReading:'Reading {title}: page {done} of {total}…',volumeLooking:'Looking at the pages of {title}…',volumeConnection:'Too many pages did not arrive from the cloud. Try again on a steady connection: the pages already read are kept.',detailTips:'Detailed tips',detailStarting:'Opening the volume…',volumeReadingShort:'Reading page {done} of {total}…',volumeLookingShort:'Looking at the pages…',detailWriting:'Writing the tip…',detailDone:'Detailed tip ready.',detailFailed:'Could not make the detailed tip now. Try again in a moment.',detailBusy:'Wait for the detailed tip to finish.',detailStopped:'Stopped. The pages already read are kept.',tipPage:'p. {page}',openAtChapter:'Open at chapter {chapter} · p. {page}',openAtPage:'Open at p. {page}',orderChecked:'Checked in:',orderEyebrow:'Reading order'});
+Object.assign(copy['pt-BR'],{orderCount:'{count} histórias na ordem de leitura',orderMissing:'{count} fora da sua biblioteca',notInLibrary:'Não está na sua biblioteca',orderStart:'Começar · #{n} {title}',orderContinue:'Continuar · #{n} {title}',orderDone:'Tudo daqui já foi lido ✓',orderHint:'Abrindo daqui, cada quadrinho segue para o próximo desta coleção.',tidyTitle:'Organizar o MEGA',tidyDetail:'Veja as revistas que você já leu e que ainda estão fora da sua pasta de lidos. Nada é mudado no MEGA.',tidyOpen:'Ver a lista',tidySubtitle:'É só uma lista: você move as revistas no MEGA quando quiser.',tidyReadFolder:'Pasta de lidos',tidyAuto:'Automática (Lidos, Lidas, Read…)',tidyNoReadFolder:'Não achei pasta com nome de lidos (como “Lidos” ou “Lidas”), então aparece tudo o que você terminou. Quando ela existir, dá para escolher acima.',tidySummary:'{count} revistas lidas em {folders} pastas',tidyWholeCount:'{count} pastas lidas inteiras',tidyEmpty:'Tudo em ordem: todas as revistas que você terminou já estão na pasta de lidos.',tidyReadOf:'{read} de {total} lidas',tidyWhole:'toda lida — dá para mover a pasta inteira',tidyWholeShort:'toda lida',tidyRoot:'Pasta principal do MEGA',tidyAfter:'Depois de mover no MEGA, toque em “{refresh}” (nos Ajustes) e a lista se atualiza. O ponto de leitura vai junto com as revistas.',tidySend:'Enviar em PDF',tidyCopy:'Copiar lista',tidyCopied:'Lista copiada.',tidySaved:'Lista salva em PDF.',tidyMailBody:'As revistas já lidas que ainda estão fora da pasta de lidos no MEGA.',tidyFile:'organizar-MEGA',tipsOfferTitle:'Dicas de leitura nos volumes grandes',tipsOfferText:'A IA pode olhar suas {count} coleções em ordem de leitura e colocar, embaixo de cada omnibus, TPB ou encadernado, o que ler dele. A ordem não muda. Custa alguns centavos por coleção na sua chave da IA.',tipsAdd:'Adicionar dicas',tipsNotNow:'Agora não',tipsRunning:'Adicionando dicas… coleção {n} de {total}',tipsStop:'Parar',tipsAddOne:'Adicionar dicas de leitura',tipsUpdate:'Atualizar dicas de leitura',tipsWorking:'Adicionando dicas de leitura…',tipsNeedKey:'Para isso, coloque a sua chave da IA no Assistente.',tipsDone:'Dicas de leitura adicionadas: {tips} em {collections} coleções.',tipsNone:'Pronto: nenhum volume grande precisou de dica.',tipsSomeFailed:'{count} não deram para fazer agora; serão oferecidas de novo.',tipsStopped:'Parado. O resto será oferecido de novo.',tipsFailed:'Não deu para adicionar as dicas agora. Tente mais tarde.',whatToRead:'O que ler',tipChapterPage:'capítulo {chapter} · pág. {page}',tipPage:'pág. {page}',openAtChapter:'Abrir no capítulo {chapter} · pág. {page}',tipPages:'págs. {page}–{end}',openAtLabel:'Abrir em {chapter} · pág. {page}',volumeReading:'Lendo {title}: página {done} de {total}…',volumeLooking:'Olhando as páginas de {title}…',volumeConnection:'Muitas páginas não chegaram da nuvem. Tente de novo numa conexão estável: as páginas já lidas ficam guardadas.',detailTips:'Dicas detalhadas',detailStarting:'Abrindo o volume…',volumeReadingShort:'Lendo a página {done} de {total}…',volumeLookingShort:'Olhando as páginas…',detailWriting:'Escrevendo a dica…',detailDone:'Dica detalhada pronta.',detailFailed:'Não deu para fazer a dica detalhada agora. Tente de novo daqui a pouco.',detailBusy:'Espere a dica detalhada terminar.',detailStopped:'Parado. As páginas já lidas ficam guardadas.',openAtPage:'Abrir na pág. {page}',orderChecked:'Conferida em:',orderEyebrow:'Ordem de leitura'});
+Object.assign(copy.es,{orderCount:'{count} historias en orden de lectura',orderMissing:'{count} fuera de tu biblioteca',notInLibrary:'No está en tu biblioteca',orderStart:'Empezar · #{n} {title}',orderContinue:'Seguir · #{n} {title}',orderDone:'Todo lo de aquí ya está leído ✓',orderHint:'Abriendo desde aquí, cada cómic sigue con el siguiente de esta colección.',tidyTitle:'Organizar MEGA',tidyDetail:'Mira los cómics que ya leíste y que siguen fuera de tu carpeta de leídos. No se cambia nada en MEGA.',tidyOpen:'Ver la lista',tidySubtitle:'Es solo una lista: mueves los cómics en MEGA cuando quieras.',tidyReadFolder:'Carpeta de leídos',tidyAuto:'Automática (Leídos, Read…)',tidyNoReadFolder:'No encontré una carpeta con nombre de leídos (como “Leídos” o “Read”), así que aparece todo lo que terminaste. Cuando exista, puedes elegirla arriba.',tidySummary:'{count} cómics leídos en {folders} carpetas',tidyWholeCount:'{count} carpetas leídas enteras',tidyEmpty:'Todo en orden: todos los cómics que terminaste ya están en la carpeta de leídos.',tidyReadOf:'{read} de {total} leídos',tidyWhole:'toda leída — puedes mover la carpeta entera',tidyWholeShort:'toda leída',tidyRoot:'Carpeta principal de MEGA',tidyAfter:'Después de moverlos en MEGA, toca “{refresh}” (en Ajustes) y la lista se actualiza. El punto de lectura va con los cómics.',tidySend:'Enviar en PDF',tidyCopy:'Copiar lista',tidyCopied:'Lista copiada.',tidySaved:'Lista guardada en PDF.',tidyMailBody:'Los cómics ya leídos que siguen fuera de la carpeta de leídos en MEGA.',tidyFile:'organizar-MEGA',tipsOfferTitle:'Consejos de lectura en los volúmenes grandes',tipsOfferText:'La IA puede mirar tus {count} colecciones en orden de lectura y poner, debajo de cada ómnibus, TPB o tomo recopilatorio, qué leer de él. El orden no cambia. Cuesta unos centavos por colección en tu clave de IA.',tipsAdd:'Añadir consejos',tipsNotNow:'Ahora no',tipsRunning:'Añadiendo consejos… colección {n} de {total}',tipsStop:'Parar',tipsAddOne:'Añadir consejos de lectura',tipsUpdate:'Actualizar consejos de lectura',tipsWorking:'Añadiendo consejos de lectura…',tipsNeedKey:'Para esto, pon tu clave de IA en el Asistente.',tipsDone:'Consejos de lectura añadidos: {tips} en {collections} colecciones.',tipsNone:'Listo: ningún volumen grande necesitó consejo.',tipsSomeFailed:'{count} no se pudieron hacer ahora; se ofrecerán de nuevo.',tipsStopped:'Detenido. El resto se ofrecerá de nuevo.',tipsFailed:'No se pudieron añadir los consejos ahora. Inténtalo más tarde.',whatToRead:'Qué leer',tipChapterPage:'capítulo {chapter} · pág. {page}',tipPage:'pág. {page}',openAtChapter:'Abrir en el capítulo {chapter} · pág. {page}',tipPages:'págs. {page}–{end}',openAtLabel:'Abrir en {chapter} · pág. {page}',volumeReading:'Leyendo {title}: página {done} de {total}…',volumeLooking:'Mirando las páginas de {title}…',volumeConnection:'Muchas páginas no llegaron de la nube. Inténtalo de nuevo con una conexión estable: las páginas ya leídas se guardan.',detailTips:'Consejos detallados',detailStarting:'Abriendo el volumen…',volumeReadingShort:'Leyendo la página {done} de {total}…',volumeLookingShort:'Mirando las páginas…',detailWriting:'Escribiendo el consejo…',detailDone:'Consejo detallado listo.',detailFailed:'No se pudo hacer el consejo detallado ahora. Inténtalo de nuevo en un momento.',detailBusy:'Espera a que termine el consejo detallado.',detailStopped:'Detenido. Las páginas ya leídas se guardan.',openAtPage:'Abrir en la pág. {page}',orderChecked:'Verificada en:',orderEyebrow:'Orden de lectura'});
 // ---- Diagnostics: a small local log of errors the user can copy and send ----
 const DIAG_KEY='cloudpanels-diagnostics-v1';
 function scrub(text,limit=600){return String(text||'').replace(/sk-ant-[A-Za-z0-9_\-]+/g,'[key]').replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,'[email]').replace(/https?:\/\/[^\s"')]+/g,u=>u.split('?')[0].replace(/\/[^/]{24,}/g,'/[id]')).slice(0,limit);}
@@ -870,7 +871,7 @@ function appendComicList(comics) {
   if(comics.length>shown.length)main.append(element('div',{style:'display:flex;justify-content:center;margin-top:30px'},action(t('loadMore')+' · '+shown.length+' / '+comics.length,()=>{visibleCount+=60;render();})));
 }
 function comicGrid(comics) { return element('div',{class:'library-grid'},comics.map(comic=>comicCard(comic))); }
-function comicCard(comic,{position,tip}={}) {
+function comicCard(comic,{position,tip,detailFor}={}) {
   const metadata=comic.metadata,progress=store.state.progress[comic.id],status=statusOf(comic,store.state.progress);
   const palettes=['linear-gradient(145deg,#31434e,#172537)','linear-gradient(145deg,#3e4933,#202f2b)','linear-gradient(145deg,#493b4a,#252438)','linear-gradient(145deg,#514635,#272937)'];
   let hash=0;for(const char of comic.id)hash=(hash*31+char.charCodeAt(0))>>>0;
@@ -887,6 +888,7 @@ function comicCard(comic,{position,tip}={}) {
   const caption=[metadata.publisher,metadata.issue?'#'+metadata.issue:''].filter(Boolean).join(' · ')||formatBytes(comic.size);
   const info=element('div',{class:'comic-info'},title,element('p',{class:'comic-meta',text:caption}));
   if(tip&&!selectionMode)info.append(readingTip(comic,tip));
+  if(detailFor&&!selectionMode)info.append(detailControl(detailFor,comic));
   const flags=element('div',{class:'comic-flags'});
   if((store.state.favorites||[]).includes(comic.id))flags.append(element('span',{class:'comic-flag',title:t('favorites'),'aria-label':t('favorites')},shelfIcon('favorites')));
   if((store.state.readLater||[]).includes(comic.id))flags.append(element('span',{class:'comic-flag',title:t('readLater'),'aria-label':t('readLater')},shelfIcon('readLater')));
@@ -1106,7 +1108,7 @@ function renderOrderedCollection(collection){
     heading(collection.name,[t('orderCount',{count:comicCount}),missingCount?t('orderMissing',{count:missingCount}):''].filter(Boolean).join(' · '),action(t('editCollection'),()=>editCollection(collection.id))));
   const checked=sourcesLine(collection.sources);if(checked)main.append(checked);
   const working=Boolean(tipsJob?.ids.includes(collection.id));
-  main.append(action('✦ '+t(working?'tipsWorking':Object.keys(collection.notes||{}).length?'tipsUpdate':'tipsAddOne'),()=>void addReadingTips([collection.id],{force:true}),'text-button tips-one',{'data-tips-one':collection.id,disabled:Boolean(tipsJob)}));
+  main.append(action('✦ '+(working&&tipsJob?.detail?tipsJob.detail:t(working?'tipsWorking':Object.keys(collection.notes||{}).length?'tipsUpdate':'tipsAddOne')),()=>void addReadingTips([collection.id],{force:true}),'text-button tips-one',{'data-tips-one':collection.id,disabled:Boolean(tipsJob||detailJob)}));
   if(!comicCount){main.append(empty(collection.name,t('noCollectionComics'),[action(t('chooseComics'),()=>editCollection(collection.id),'button primary')]));return;}
   const next=continueInCollection(collection,comicsById,store.state.progress);
   main.append(element('section',{class:'order-continue'},
@@ -1117,7 +1119,9 @@ function renderOrderedCollection(collection){
   const matching=query?new Set(filterComics(items.filter(item=>item.type==='comic').map(item=>item.comic),store.state.progress,{query}).map(c=>c.id)):null;
   const shown=matching?items.filter(item=>item.type==='comic'&&matching.has(item.comic.id)):items,visible=shown.slice(0,visibleCount);
   if(!shown.length){main.append(empty(t('noMatches'),t('changeFilters'),[action(t('clearFilters'),resetFilters)]));return;}
-  main.append(element('div',{class:'library-grid order-grid'},visible.map(item=>item.type==='comic'?comicCard(item.comic,{position:item.position,tip:item.note||null}):missingCard(item))));
+  // A big volume (or one with a tip) offers its detailed tips: read that volume alone, for the exact pages.
+  const detailable=comic=>Boolean(collection.notes?.[comic.id])||looksBig(comic,store.state.progress[comic.id]?.pageCount);
+  main.append(element('div',{class:'library-grid order-grid'},visible.map(item=>item.type==='comic'?comicCard(item.comic,{position:item.position,tip:item.note||null,detailFor:detailable(item.comic)?collection.id:null}):missingCard(item))));
   if(shown.length>visible.length)main.append(element('div',{style:'display:flex;justify-content:center;margin-top:30px'},action(t('loadMore')+' · '+visible.length+' / '+shown.length,()=>{visibleCount+=60;render();})));
 }
 function missingCard(item){
@@ -1145,7 +1149,11 @@ function readingTip(comic,note){
 // map stays on this device, and the page pictures made on the way also serve
 // the reader's page navigator.
 const volumeMaps=new VolumeMaps();
-let volumeThumbs=null,volumeWorker=null;
+let volumeThumbs=null,volumeWorker=null,awakeHolds=0;
+// The screen stays on while a volume is read or tips are written (iPadOS would lock it and
+// stop the work); a page that does not arrive in a minute is tried once more, then left out ("?").
+const jobAwake=createKeepAwake({idleMs:5*60*1000}),VOLUME_PAGE_LIMIT_MS=60000,VOLUME_LANES=3;
+function holdAwake(){if(++awakeHolds===1)jobAwake.start();let held=true;return()=>{if(held&&--awakeHolds===0)jobAwake.stop();held=false;};}
 function volumeProgressText(progress){return progress.step==='pages'?t('volumeReading',{title:progress.title,done:progress.done,total:progress.total}):t('volumeLooking',{title:progress.title});}
 async function readVolume(id,{onProgress,signal}={}){
   const comic=store.state.comics.find(c=>c.id===id);if(!comic)throw new Error(t('notInLibrary'));
@@ -1156,63 +1164,75 @@ async function readVolume(id,{onProgress,signal}={}){
   volumeThumbs??=new PageThumbnails();volumeWorker??=createThumbnailWorker();
   const title=comic.metadata?.title||comic.name,total=opened.pageCount||0,meta=comic.metadata||{};
   const details=[meta.series&&`série ${meta.series}`,meta.volume&&`volume ${meta.volume}`,meta.year&&`ano ${meta.year}`,meta.publisher&&`editora ${meta.publisher}`].filter(Boolean).join('; ');
-  const tell=progress=>{try{onProgress?.({...progress,title});}catch{}};
+  const tell=progress=>{jobAwake.activity();try{onProgress?.({...progress,title});}catch{}};
   // A page's small picture: the navigator's when it exists, else made now (and kept for it).
   async function smallPicture(page,pageSignal){
     const cached=fileKey?await volumeThumbs.get(fileKey,page-1):null;if(cached)return cached;
-    const blob=await opened.page(page-1,{signal:pageSignal});
-    const made=await volumeWorker.make(blob,{signal:pageSignal});
-    if(made?.blob){if(fileKey)await volumeThumbs.save(fileKey,page-1,made.blob);return made.blob;}
-    return blob;
+    for(let attempt=0;;attempt++){
+      try{
+        return await withTimeLimit(async limit=>{
+          const blob=await opened.page(page-1,{signal:limit});
+          const made=await volumeWorker.make(blob,{signal:limit});
+          if(made?.blob){if(fileKey)await volumeThumbs.save(fileKey,page-1,made.blob);return made.blob;}
+          return blob;
+        },pageSignal,VOLUME_PAGE_LIMIT_MS);
+      }catch(error){if(pageSignal?.aborted||attempt>=1)throw error;}
+    }
   }
+  // (Many pages in a row that do not arrive: the connection is gone; stop rather than map blanks.)
+  let finished=0;const failures={inARow:0};
+  const letGo=holdAwake();
   try{
     const map=await mapVolume({title,pageCount:total,pageNames:opened.metadata?.pageNames,bookmarks:opened.metadata?.bookmarks,details,signal,progress:tell,
-      sheet:async(pages,{signal:sheetSignal})=>{
-        const cells=[];
-        for(const page of pages){
-          let image=null;
-          try{image=await smallPicture(page,sheetSignal);}catch(error){if(error?.name==='AbortError'||sheetSignal?.aborted)throw error;}
-          cells.push({page,image});tell({step:'pages',done:page,total});
-        }
-        return drawSheet(cells);
-      },
+      sheet:async(pages,{signal:sheetSignal})=>drawSheet(await readPagesInLanes(pages,page=>smallPicture(page,sheetSignal),{
+        lanes:VOLUME_LANES,signal:sheetSignal,failures,brokenMessage:t('volumeConnection'),onPage:()=>tell({step:'pages',done:++finished,total}),
+      })),
       closeUp:async(page,{signal:pageSignal})=>drawCloseUp(await opened.page(page-1,{signal:pageSignal})),
       ask:({text,images,signal:askSignal})=>askWithImages({key:assistantStore.key,system:VOLUME_SYSTEM,text,images,signal:askSignal})});
     if(fileKey)volumeMaps.set(fileKey,map);
     return map;
-  }finally{try{opened.close();}catch{}}
+  }finally{letGo();try{opened.close();}catch{}}
 }
 // ---- Reading tips for collections made before tips existed -------------------
-// One tap, and the AI looks at the big volumes of each reading order (one
-// collection after another) and writes what to read of each. The order and
-// the items never change. A collection with nothing big in it is marked as
+// One tap, and the AI writes what to read of each big volume of a reading
+// order (one collection after another), from what it knows and researches; no
+// volume is read for it (that is each volume's own "Detailed tips"), but a
+// volume already read on this device gives its exact pages for free. The order
+// and the items never change. A collection with nothing big in it is marked as
 // looked at without asking the AI (no cost). It runs while the app is open;
 // what is left is offered again next time.
 const TIPS_LATER_KEY='cloudpanels-tips-offer-later';
 let tipsJob=null;
 const tipsLater=()=>{try{return localStorage.getItem(TIPS_LATER_KEY)==='1';}catch{return false;}};
-function refreshTipsOffer(){const box=document.querySelector('[data-tips-offer]');if(box&&tipsJob){box.querySelector('h3').textContent=t('tipsRunning',{n:Math.min(tipsJob.done+1,tipsJob.total),total:tipsJob.total});box.querySelector('p').textContent=[tipsJob.name,tipsJob.detail].filter(Boolean).join(' · ');}}
+function refreshTipsOffer(){
+  const box=document.querySelector('[data-tips-offer]');if(box&&tipsJob){box.querySelector('h3').textContent=t('tipsRunning',{n:Math.min(tipsJob.done+1,tipsJob.total),total:tipsJob.total});box.querySelector('p').textContent=[tipsJob.name,tipsJob.detail].filter(Boolean).join(' · ');}
+  // On the collection's own screen, its button shows what is being read.
+  const one=tipsJob&&document.querySelector(`[data-tips-one="${CSS.escape(tipsJob.current||'')}"]`);if(one)one.textContent='✦ '+(tipsJob.detail||t('tipsWorking'));
+}
 async function addReadingTips(ids,{force=false}={}){
   if(tipsJob)return;
+  if(detailJob){toast(t('detailBusy'));return;}
   if(!assistantStore.key){toast(t('tipsNeedKey'));return;}
   const controller=new AbortController();
   tipsJob={ids:[...ids],total:ids.length,done:0,name:'',controller,tips:0,collections:0,failed:0};
   mainDirty=true;queueMainRefresh();
+  const letGo=holdAwake();
   try{
     for(const id of ids){
       if(controller.signal.aborted)break;
+      jobAwake.activity();
       const collection=store.state.collections.find(c=>c.id===id&&c.ordered);
       if(!collection){tipsJob.done++;continue;}
-      tipsJob.name=collection.name;refreshTipsOffer();
+      tipsJob.name=collection.name;tipsJob.current=collection.id;refreshTipsOffer();
       const comicsById=new Map(store.state.comics.map(c=>[c.id,c]));
       const comics=collection.comicIds.map(comicId=>comicsById.get(comicId)).filter(Boolean);
       if(!force&&!comics.some(comic=>looksBig(comic,store.state.progress[comic.id]?.pageCount))){store.setCollectionTips(id,collection.notes||{});collectionsChanged();tipsJob.done++;continue;}
       const index=buildLibraryIndex(store.state,{folderOf:c=>{try{return comicFolderParts(c).join(' / ');}catch{return '';}}});
       let found=null;
-      const tools={...comicDetailsTools(index,{readDetails:comicDetails}),...tipsTools(index,collection,{onTips:notes=>{found=notes;}}),
-        ...volumeTools(index,{readVolume:comicId=>readVolume(comicId,{signal:controller.signal,onProgress:progress=>{if(tipsJob){tipsJob.detail=volumeProgressText(progress);refreshTipsOffer();}}}).finally(()=>{if(tipsJob){tipsJob.detail='';refreshTipsOffer();}})})};
+      const tools={...comicDetailsTools(index,{readDetails:comicDetails}),...tipsTools(index,collection,{onTips:notes=>{found=notes;}})};
+      const maps=new Map();for(const comic of comics){const map=volumeMaps.get(pageThumbnailComicKey(comic));if(map)maps.set(comic.id,map);}
       try{
-        await askAssistant({key:assistantStore.key,messages:[{role:'user',text:tipsRequest(collection,index,{comicsById,progress:store.state.progress})}],system:tipsPrompt(store.state.settings.language),
+        await askAssistant({key:assistantStore.key,messages:[{role:'user',text:tipsRequest(collection,index,{comicsById,progress:store.state.progress,maps})}],system:tipsPrompt(store.state.settings.language),
           signal:controller.signal,web:assistantStore.options.web!==false,tools,onText:()=>{}});
       }catch(error){
         if(controller.signal.aborted)break;
@@ -1228,7 +1248,51 @@ async function addReadingTips(ids,{force=false}={}){
     if(controller.signal.aborted)toast(t('tipsStopped'));
     else if(job.failed&&!job.collections)toast(t('tipsFailed'));
     else toast(t(job.tips?'tipsDone':'tipsNone',{tips:job.tips,collections:job.collections})+(job.failed?' '+t('tipsSomeFailed',{count:job.failed}):''));
-  }finally{tipsJob=null;mainDirty=true;queueMainRefresh();}
+  }finally{letGo();tipsJob=null;mainDirty=true;queueMainRefresh();}
+}
+// ---- Detailed tips: one volume of a collection, read page by page ------------
+// On the volume itself, when he asks: only that volume is read (its map stays
+// on this device), then the AI rewrites its tip with the exact pages. Its
+// progress shows on the button, with a way to stop.
+let detailJob=null;
+const detailShort=progress=>progress.step==='pages'?t('volumeReadingShort',{done:progress.done,total:progress.total}):t('volumeLookingShort');
+function detailControl(collectionId,comic){
+  const running=detailJob?.collectionId===collectionId&&detailJob.comicId===comic.id;
+  const box=element('div',{class:'tip-detail'});
+  box.append(action('✦ '+(running?detailJob.detail||t('detailStarting'):t('detailTips')),()=>void addDetailedTip(collectionId,comic.id),'text-button tip-detail-button',{'data-tip-detail':comic.id,disabled:Boolean(detailJob||tipsJob)}));
+  if(running)box.append(action(t('tipsStop'),()=>detailJob?.controller.abort(),'text-button tip-detail-stop',{'data-tip-detail-stop':''}));
+  return box;
+}
+function refreshDetail(){const button=detailJob&&document.querySelector(`[data-tip-detail="${CSS.escape(detailJob.comicId)}"]`);if(button)button.textContent='✦ '+(detailJob.detail||t('detailStarting'));}
+async function addDetailedTip(collectionId,comicId){
+  if(detailJob||tipsJob)return;
+  if(!assistantStore.key){toast(t('tipsNeedKey'));return;}
+  const collection=store.state.collections.find(c=>c.id===collectionId&&c.ordered),comic=store.state.comics.find(c=>c.id===comicId);
+  if(!collection||!comic)return;
+  const controller=new AbortController();
+  detailJob={collectionId,comicId,controller,detail:''};
+  mainDirty=true;queueMainRefresh();
+  const letGo=holdAwake();
+  try{
+    const title=comic.metadata?.title||comic.name;
+    const map=await readVolume(comicId,{signal:controller.signal,onProgress:progress=>{if(detailJob){detailJob.detail=detailShort(progress);refreshDetail();}}});
+    detailJob.detail=t('detailWriting');refreshDetail();jobAwake.activity();
+    const comicsById=new Map(store.state.comics.map(c=>[c.id,c]));
+    const index=buildLibraryIndex(store.state,{folderOf:c=>{try{return comicFolderParts(c).join(' / ');}catch{return '';}}});
+    let found=null;
+    const tools={...comicDetailsTools(index,{readDetails:comicDetails}),...tipsTools(index,{comicIds:[comicId]},{onTips:notes=>{found=notes;}})};
+    await askAssistant({key:assistantStore.key,messages:[{role:'user',text:detailTipRequest(collection,index,comic,volumeMapText(map,title),{comicsById,progress:store.state.progress})}],
+      system:detailTipPrompt(store.state.settings.language),signal:controller.signal,web:assistantStore.options.web!==false,tools,onText:()=>{}});
+    const note=found?.[comicId];
+    if(!note){toast(t('detailFailed'));return;}
+    const current=store.state.collections.find(c=>c.id===collectionId);
+    if(current){store.setCollectionTips(collectionId,{...(current.notes||{}),[comicId]:note});collectionsChanged();}
+    toast(t('detailDone'));
+  }catch(error){
+    if(controller.signal.aborted){toast(t('detailStopped'));return;}
+    diag('detailed-tip',error,{status:error?.status,type:error?.type});
+    toast(error?.status?friendlyError(error,store.state.settings.language):publicError(error,t('detailFailed'))||t('detailFailed'));
+  }finally{letGo();detailJob=null;mainDirty=true;queueMainRefresh();}
 }
 // The offer at the top of Collections (and its progress while it runs).
 function tipsOffer(){

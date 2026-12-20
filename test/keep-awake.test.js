@@ -77,3 +77,19 @@ test('a refused wake lock is harmless', async () => {
   const none = createKeepAwake({ win: {}, doc: null, nav: {}, ...fakeTimers() });
   none.start(); none.stop();
 });
+
+test('a comic and a volume being read share the iPad\'s switch: it is let go only when neither holds it', () => {
+  const sent = [], clock = fakeTimers();
+  const win = { webkit: { messageHandlers: { keepAwake: { postMessage: value => sent.push(value) } } } };
+  const reader = createKeepAwake({ win, doc: null, nav: {}, ...clock }), volume = createKeepAwake({ win, doc: null, nav: {}, ...clock, idleMs: 5 * 60 * 1000 });
+  volume.start(); reader.start();
+  assert.deepEqual(sent, [true, true]);
+  reader.stop();
+  assert.deepEqual(sent, [true, true], 'the comic was closed, but the volume is still being read');
+  volume.stop();
+  assert.deepEqual(sent, [true, true, false]);
+  // Another app window (another switch) is not affected.
+  const other = [], win2 = { webkit: { messageHandlers: { keepAwake: { postMessage: value => other.push(value) } } } };
+  const alone = createKeepAwake({ win: win2, doc: null, nav: {}, ...clock }); alone.start(); alone.stop();
+  assert.deepEqual(other, [true, false]);
+});
