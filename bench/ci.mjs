@@ -77,4 +77,19 @@ if (job.mode === 'run') {
   run('node', ['bench/grade.mjs', '--labels', Object.keys(job.runs).join(',')]);
   summary(readFileSync(here + 'results/report.md', 'utf8'));
   printData('results/grades.json'); printData('results/verdicts.json');
+} else if (job.mode === 'browser') {
+  // A browser check of the built app with the real AI (e.g. test/e2e/volume-reading.real.cjs).
+  run('npm', ['install', '--no-audit', '--no-fund']);
+  run('npm', ['run', 'build']);
+  run('npm', ['install', '--no-save', '--no-audit', '--no-fund', 'playwright@1']);
+  run('npx', ['playwright', 'install', '--with-deps', 'chromium']);
+  const { spawn } = await import('node:child_process');
+  const server = spawn('python3', ['-m', 'http.server', '8099'], { cwd: 'dist', stdio: 'ignore' });
+  await new Promise(resolve => setTimeout(resolve, 2000));
+  let failed = null;
+  try { execFileSync('node', [job.script], { stdio: 'inherit', env: { ...process.env, CLOUDPANELS_URL: 'http://127.0.0.1:8099/index.html' } }); }
+  catch (error) { failed = error; }
+  finally { server.kill(); }
+  if (job.data && existsSync(here + job.data)) printData(job.data);
+  if (failed) process.exitCode = 1;
 } else throw new Error('Unknown mode ' + job.mode);

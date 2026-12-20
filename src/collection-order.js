@@ -157,9 +157,11 @@ export function cleanNote(value) {
   if (!value || typeof value !== 'object') return null;
   const text = clean(value.text, MAX_NOTE);
   if (!text) return null;
-  const note = { text }, chapter = clean(value.chapter, 40), page = Number(value.page);
+  const note = { text }, chapter = clean(value.chapter, 60), page = Number(value.page), endPage = Number(value.endPage);
   if (chapter) note.chapter = chapter;
   if (Number.isInteger(page) && page >= 1 && page <= 100000) note.page = page;
+  // The last page of the part to read (only with its first page, and not before it).
+  if (note.page && Number.isInteger(endPage) && endPage >= note.page && endPage <= 100000) note.endPage = endPage;
   if (value.doubtful === true) note.doubtful = true;
   return note;
 }
@@ -218,7 +220,7 @@ export function proposeCollection(input, { byRef, comicsById, collections = [] }
       if (seen.has(id)) { repeated.push(code); continue; }
       seen.add(id); comicIds.push(id);
       if (extra(item)) extras.push(id);
-      const note = typeof item === 'object' ? cleanNote({ text: item.note, chapter: item.chapter, page: item.page }) : null;
+      const note = typeof item === 'object' ? cleanNote({ text: item.note, chapter: item.chapter, page: item.page, endPage: item.endPage }) : null;
       if (note) notes[id] = note;
       for (const entry of waiting) missing.push({ ...entry, before: id });
       waiting = [];

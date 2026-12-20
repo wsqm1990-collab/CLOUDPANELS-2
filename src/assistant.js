@@ -2,6 +2,7 @@
 // reading history, powered by Claude through the user's own API key.
 // The key and the conversation stay on this device.
 import { collectionItems, findCollection, proposeCollection, cleanProposal, cleanNote } from './collection-order.js';
+import { volumeMapText } from './volume-map.js';
 
 const KEY_STORAGE = 'cloudpanels-ai-key';
 const CHAT_STORAGE = 'cloudpanels-ai-chat-v1';
@@ -292,8 +293,9 @@ export function collectionTools(index, { collections = () => [], proposals = [] 
             missing: { type: 'string', description: 'Edição que faz parte da ordem mas não está na biblioteca, como "Civil War: Front Line #1".' },
             kind: { type: 'string', enum: ['essential', 'extra'], description: '"extra" para complementos (prelúdio, epílogo, tie-in, história paralela), que ele pode deixar de fora no cartão. Deixe de fora nos itens da história principal.' },
             note: { type: 'string', description: 'Só para volumes grandes que juntam várias edições (omnibus, TPB, capa dura, encadernado, Deluxe, Absolute, coleção histórica): o que ler dele para esta coleção, em uma ou duas frases curtas. Ex.: "Só os capítulos 8 a 12 (Uncanny X-Men #141 a #145). O resto do volume são outras histórias." ou "Leia inteira: o volume todo é esta história." Revista comum fica sem note.' },
-            chapter: { type: 'string', description: 'O capítulo onde começa a parte a ler, como "8" (só com note).' },
-            page: { type: 'integer', description: 'A página onde começa a parte a ler (1 = a primeira). Só quando read_comic_details mostrou onde começam os capítulos desse arquivo; nunca estime.' } } } },
+            chapter: { type: 'string', description: 'Onde começa a parte a ler (só com note): a edição, como "Uncanny X-Men #141", ou o capítulo, como "8".' },
+            page: { type: 'integer', description: 'A primeira página da parte a ler (1 = a primeira do arquivo). Só quando read_volume ou read_comic_details mostrou onde começam as edições desse arquivo; nunca estime.' },
+            endPage: { type: 'integer', description: 'A última página da parte a ler, inclusive, pelo mesmo mapa. Deixe de fora quando é até o fim do volume ou sem mapa.' } } } },
           sources: { type: 'array', description: 'As páginas da web onde você conferiu a ordem (até 8): título e endereço.', items: { type: 'object', properties: {
             title: { type: 'string', description: 'Nome do site ou da página, como "Comic Book Herald".' }, url: { type: 'string', description: 'Endereço da página (https://...).' } }, required: ['url'] } },
           replace: { type: 'string', description: 'Só para mudar uma coleção que já existe: o nome dela. A ordem enviada substitui a anterior inteira.' } },
@@ -328,7 +330,7 @@ export function comicDetailsTools(index, { readDetails } = {}) {
     const size = megabytes(entry.size);
     try {
       const found = await readDetails(id);
-      if (!found) return `[[${ref}]] ${entry.name}${size ? ` (${size})` : ''}: este formato não tem ficha legível nem contagem de páginas (só arquivos CBZ têm).`;
+      if (!found) return `[[${ref}]] ${entry.name}${size ? ` (${size})` : ''}: este formato não tem ficha legível (só arquivos CBZ têm); para as páginas de um volume grande, use read_volume nele.`;
       const parts = fields.filter(([, key]) => found[key]).map(([label, key]) => `${label}: ${String(found[key]).slice(0, 160)}`);
       if (found.pages) parts.push(`Páginas: ${found.pages}`);
       if (size) parts.push(size);
@@ -336,7 +338,7 @@ export function comicDetailsTools(index, { readDetails } = {}) {
       // Where its chapters start, when the file itself says so (for the tips' page).
       const chapters = Array.isArray(found.chapters) ? found.chapters : [];
       if (chapters.length) lines.push(`   Capítulos (página onde começa): ${chapters.slice(0, 80).map((c, i) => `${i + 1}) pág. ${c.page} — ${String(c.label).slice(0, 80)}`).join('; ')}${chapters.length > 80 ? `; … e mais ${chapters.length - 80}` : ''}`);
-      else if (found.pages >= 100) lines.push('   O arquivo não marca onde começa cada capítulo: não informe page para ele.');
+      else if (found.pages >= 60) lines.push('   O arquivo não marca onde começa cada capítulo: para as páginas exatas, use read_volume nele.');
       return lines.join('\n');
     } catch (error) {
       if (error?.name === 'AbortError') throw error;
@@ -370,7 +372,7 @@ export function tipsPrompt(language = 'en') {
 
 - Para cada item que for um volume grande que junta várias edições (omnibus, TPB, capa dura, encadernado, Deluxe, Absolute, coleção histórica, ou um arquivo de muitas páginas): descubra quais edições ele junta — pesquise na web e leia a página com web_fetch em fontes confiáveis (Metron, Grand Comics Database, Comic Book Herald, Complete Marvel Reading Order, o site da editora, as wikis da Fandom; para edições brasileiras, o Guia dos Quadrinhos) — e diga em note o que ler dele para esta coleção: só os capítulos ou edições que fazem parte dela (com os números das edições) ou "Leia inteira" quando o volume todo faz parte. Uma ou duas frases curtas.
 - Revista comum (uma edição só) fica sem dica. Decida você quais capítulos ler, juntando o que já sabe com a pesquisa; nunca invente.
-- Use read_comic_details nos volumes grandes: se ele mostrar onde começam os capítulos, informe chapter e page da parte a ler; senão, não informe page.
+- Para as páginas exatas, use read_volume no volume: ele lê o arquivo página por página e diz em que página começa e termina cada edição dentro dele (na primeira vez leva alguns minutos; depois é na hora). Use-o só nos volumes de que ele deve ler uma parte (para "Leia inteira" não precisa). Com o mapa, informe em chapter a edição onde começa a parte a ler (como "Uncanny X-Men #141"), em page a primeira página dela e em endPage a última página da parte; e diga as páginas na note (por exemplo "Leia as págs. 186 a 233: Uncanny X-Men #141 e #142"). Sem mapa, não informe page.
 - No fim, chame set_reading_tips uma vez só, com todas as dicas (uma lista vazia se não houver volume grande). Depois, responda só "Pronto."
 - Escreva as dicas em ${LANGUAGE_NAME[language] || 'inglês (English)'}.`;
 }
@@ -394,14 +396,15 @@ export function tipsTools(index, collection, { onTips } = {}) {
         input_schema: { type: 'object', properties: { tips: { type: 'array', description: 'Uma dica por volume grande.', items: { type: 'object', properties: {
           ref: { type: 'string', description: 'Código da revista na coleção, como c12.' },
           note: { type: 'string', description: 'O que ler dele para esta coleção, em uma ou duas frases curtas.' },
-          chapter: { type: 'string', description: 'O capítulo onde começa a parte a ler, como "8".' },
-          page: { type: 'integer', description: 'A página onde começa a parte a ler (1 = a primeira). Só quando read_comic_details mostrou onde começam os capítulos; nunca estime.' } }, required: ['ref', 'note'] } } }, required: ['tips'] } },
+          chapter: { type: 'string', description: 'Onde começa a parte a ler: a edição (como "Uncanny X-Men #141") ou o capítulo (como "8").' },
+          page: { type: 'integer', description: 'A primeira página da parte a ler (1 = a primeira do arquivo). Só quando read_volume ou read_comic_details mostrou onde começam as edições; nunca estime.' },
+          endPage: { type: 'integer', description: 'A última página da parte a ler, inclusive, pelo mesmo mapa. Deixe de fora quando é até o fim do volume ou sem mapa.' } }, required: ['ref', 'note'] } } }, required: ['tips'] } },
       run(input = {}) {
         const notes = {}, ignored = [];
         for (const tip of Array.isArray(input.tips) ? input.tips.slice(0, 400) : []) {
           const code = String(tip?.ref ?? '').replace(/[[\]\s]/g, ''), id = index.byRef.get(code);
           if (!id || !held.has(id)) { if (code) ignored.push(code); continue; }
-          const note = cleanNote({ text: tip.note, chapter: tip.chapter, page: tip.page });
+          const note = cleanNote({ text: tip.note, chapter: tip.chapter, page: tip.page, endPage: tip.endPage });
           if (note) notes[id] = note;
         }
         onTips?.(notes);
@@ -474,6 +477,7 @@ Precisão — o mais importante:
 - Nas respostas com dados pesquisados, termine com uma linha "${sourcesLabel}:" e os links das páginas de referência que confirmaram os dados (as melhores, até quatro), no formato [nome da página](https://...). Use dados do MangaBaka com o link da série no MangaBaka.
 
 Revistas da biblioteca:
+- Quando ele perguntar em que página de um volume grande dele começa uma edição ou história, use read_volume nesse volume e responda com as páginas exatas.
 - Quando ele perguntar qual revista ou arquivo dele é tal edição: ache todos os candidatos com search_library e list_folder (pode haver o mesmo título e o mesmo número em pastas de volumes diferentes), leia read_comic_details deles e compare série, volume (o ano em que a série começou), ano e editora com a edição que você confirmou na pesquisa. Responda com o código [[cN]] do arquivo certo e diga em que ele difere dos outros.
 
 Ordens de leitura exatas (para coleções e quando ele pedir uma ordem):
@@ -485,7 +489,7 @@ Ordens de leitura exatas (para coleções e quando ele pedir uma ordem):
 - Em propose_collection, mande em sources as páginas onde conferiu (título e endereço). A posição de cada edição é decisão sua: quando as fontes discordarem, fique com a ordem mais bem fundamentada (a ordem oficial da editora e o CMRO valem mais que os guias, e os guias mais que as wikis), junto com o que você sabe, e siga com ela. Nada fica para ele conferir.
 - Na resposta, diga numa frase quais fontes usou; se precisou decidir entre fontes, diga o que decidiu, com firmeza.
 - Se ele já corrigiu uma coleção à mão (veja com my_collections), mantenha as correções dele ao refazê-la, a não ser que ele peça o contrário.
-- Volumes grandes (omnibus, TPB, capa dura, encadernado, Deluxe, Absolute, coleção histórica, ou um arquivo de muitas páginas): pesquise quais edições o volume junta e, em note, diga o que ler dele para esta coleção — só os capítulos ou edições que fazem parte dela (com os números das edições) ou "Leia inteira" quando o volume todo faz parte. Revista comum fica sem note. Use read_comic_details nesses volumes: se ele mostrar onde começam os capítulos, informe chapter e page da parte a ler; senão, não informe page. Quais capítulos ler é decisão sua.
+- Volumes grandes (omnibus, TPB, capa dura, encadernado, Deluxe, Absolute, coleção histórica, ou um arquivo de muitas páginas): pesquise quais edições o volume junta e, em note, diga o que ler dele para esta coleção — só os capítulos ou edições que fazem parte dela (com os números das edições) ou "Leia inteira" quando o volume todo faz parte. Revista comum fica sem note. Para as páginas exatas, use read_volume no volume: ele lê o arquivo página por página e diz em que página começa e termina cada edição dentro dele (na primeira vez leva alguns minutos; depois é na hora). Use-o só nos volumes de que ele deve ler uma parte (para "Leia inteira" não precisa). Com o mapa, informe em chapter a edição onde começa a parte a ler (como "Uncanny X-Men #141"), em page a primeira página dela e em endPage a última página da parte; e diga as páginas na note (por exemplo "Leia as págs. 186 a 233: Uncanny X-Men #141 e #142"). Sem mapa, não informe page. Quais edições ler é decisão sua.
 
 Regras:
 - Quando citar uma revista que está na biblioteca, use exatamente o código dela entre colchetes duplos, por exemplo [[c12]] — o app transforma isso num botão que abre a revista. Não invente códigos: use só os que aparecem no resumo ou nas ferramentas.
@@ -580,6 +584,68 @@ function cachedTurns(conversation) {
  * Ask Claude, streaming the answer. Library tools run on the device; paused
  * web searches are resumed automatically. Calls onText(fullTextSoFar, info).
  */
+/**
+ * read_volume: where each issue starts and ends inside one of his big volumes
+ * (an omnibus, a TPB), read from the file itself (readVolume(id, { onProgress })
+ * comes from the app: the file's own marks, or its pages looked at by the AI).
+ */
+export function volumeTools(index, { readVolume } = {}) {
+  const { entries, byRef } = index, comicsById = new Map(entries.map(entry => [entry.id, entry]));
+  return {
+    read_volume: {
+      definition: { name: 'read_volume', description: 'Lê um volume grande da biblioteca (omnibus, TPB, encadernado, coleção) página por página e devolve o mapa dele: em que página começa e termina cada edição (ou capítulo) e o material extra. Na primeira vez leva alguns minutos (o arquivo é lido inteiro); depois o mapa fica guardado e volta na hora. Use para dar as páginas exatas do que ler num volume. Um volume por vez.',
+        input_schema: { type: 'object', properties: { ref: { type: 'string', description: 'Código do volume, como c12.' } }, required: ['ref'] } },
+      async run(input = {}) {
+        const code = String(input.ref ?? '').replace(/[[\]\s]/g, ''), id = byRef.get(code), entry = id ? comicsById.get(id) : null;
+        if (!entry) return `${code || '(sem código)'}: não é um código de revista da biblioteca.`;
+        if (typeof readVolume !== 'function') return `[[${code}]] ${entry.name}: ler o volume não está disponível aqui.`;
+        try { return `[[${code}]] ${volumeMapText(await readVolume(id), entry.title || entry.name)}`; }
+        catch (error) {
+          if (error?.name === 'AbortError') throw error;
+          return `[[${code}]] ${entry.name}: não deu para ler o volume agora (${String(error?.message || error).slice(0, 160)}). Sem mapa, não informe page.`;
+        }
+      },
+    },
+  };
+}
+
+/** A Blob as base64 (for pictures sent to the AI). */
+export async function blobToBase64(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let text = '';
+  for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return btoa(text);
+}
+
+/**
+ * One question with pictures (JPEG Blobs, each optionally after a { text } label),
+ * answered without tools; returns the answer's text. Busy or overloaded service:
+ * tried again a few times.
+ */
+export async function askWithImages({ key, system, text, images = [], signal, model = ASSISTANT_MODEL, maxTokens = 8000, fetchImpl = globalThis.fetch?.bind(globalThis) }) {
+  const content = [];
+  for (const item of images) {
+    if (item instanceof Blob) content.push({ type: 'image', source: { type: 'base64', media_type: item.type || 'image/jpeg', data: await blobToBase64(item) } });
+    else if (item?.text) content.push({ type: 'text', text: String(item.text) });
+  }
+  content.push({ type: 'text', text: String(text || '') });
+  const body = JSON.stringify({ model, max_tokens: maxTokens, ...(system ? { system } : {}), messages: [{ role: 'user', content }] });
+  for (let attempt = 0; ; attempt++) {
+    if (signal?.aborted) throw new DOMException('Stopped.', 'AbortError');
+    const response = await fetchImpl('https://api.anthropic.com/v1/messages', { method: 'POST', signal, body,
+      headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' } });
+    if ([429, 500, 502, 503, 529].includes(response.status) && attempt < 3) {
+      const seconds = Math.min(30, Number(response.headers?.get?.('retry-after')) || 4 * 2 ** attempt);
+      await response.text?.().catch(() => {});
+      await new Promise((resolve, reject) => { const timer = setTimeout(resolve, seconds * 1000); signal?.addEventListener('abort', () => { clearTimeout(timer); reject(new DOMException('Stopped.', 'AbortError')); }, { once: true }); });
+      continue;
+    }
+    const json = await response.json().catch(() => null);
+    if (!response.ok) { const error = new Error(json?.error?.message || `HTTP ${response.status}`); error.status = response.status; error.type = json?.error?.type; throw error; }
+    return (json?.content || []).filter(block => block.type === 'text').map(block => block.text).join('');
+  }
+}
+
 export async function askAssistant({ key, messages, system, onText, signal, web = true, model = ASSISTANT_MODEL, tools = {}, fetchImpl = globalThis.fetch?.bind(globalThis) }) {
   const conversation = cleanHistory(messages).map(m => ({ role: m.role, content: m.text }));
   if (!conversation.length) throw Object.assign(new Error('There is no question to send.'), { type: 'empty' });

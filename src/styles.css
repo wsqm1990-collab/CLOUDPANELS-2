@@ -564,6 +564,8 @@ body { -webkit-touch-callout: none; -webkit-text-size-adjust: 100%; }
 .ai-rich p { margin: 0 0 8px; line-height: 1.55; }
 .ai-rich ul, .ai-rich ol { margin: 4px 0 10px; padding-left: 20px; line-height: 1.55; }
 .ai-rich li { margin: 3px 0; }
+.ai-volume-progress { margin: 8px 0 0; font-size: 12.5px; line-height: 1.4; color: var(--muted, #a6b3c4); }
+.ai-volume-progress::before { content: '📖 '; }
 .ai-rich a.ai-link { color: var(--lime, #c5ef62); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
 .ai-comic-link { display: inline-flex; align-items: center; gap: 4px; margin: 2px 2px; padding: 3px 9px; border-radius: 999px; border: 1px solid #c5ef6255; background: #c5ef6214; color: var(--lime, #c5ef62); font-size: 13px; font-weight: 650; cursor: pointer; }
 .ai-pending { color: var(--muted, #8c9bb0); font-style: italic; }
