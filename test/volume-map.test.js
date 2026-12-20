@@ -124,10 +124,89 @@ test('a tip keeps its last page; the AI is told to read the volume for exact pag
   let saved = null;
   tipsTools(index, { comicIds: ['a'] }, { onTips: notes => { saved = notes; } }).set_reading_tips.run({ tips: [{ ref: 'c1', note: 'Leia.', chapter: 'Uncanny X-Men #141', page: 186, endPage: 233 }] });
   assert.deepEqual(saved.a, { text: 'Leia.', chapter: 'Uncanny X-Men #141', page: 186, endPage: 233 });
-  for (const prompt of [systemPrompt('(resumo)', 'en'), tipsPrompt('en')]) {
-    assert.match(prompt, /use read_volume no volume: ele lê o arquivo página por página/); assert.match(prompt, /em endPage a última página da parte/); assert.match(prompt, /Sem mapa, não informe page/);
-  }
-  assert.match(systemPrompt('(resumo)', 'en'), /em que página de um volume grande dele começa uma edição/);
+  // Collections and their tips: no volume is read for them (it takes minutes); pages come only from a map already there.
+  const chat = systemPrompt('(resumo)', 'en'), tips = tipsPrompt('en');
+  assert.match(chat, /Não leia os volumes para montar a coleção/); assert.match(chat, /botão de dicas detalhadas de cada revista da coleção/);
+  assert.match(chat, /em que página de um volume grande dele começa uma edição ou história, use read_volume nesse volume/); assert.match(chat, /Fora isso, não use read_volume/);
+  assert.match(tips, /quando o pedido trouxer o mapa do volume/); assert.match(tips, /nunca estime páginas/); assert.doesNotMatch(tips, /read_volume/);
+  for (const prompt of [chat, tips]) assert.match(prompt, /em endPage a última página da parte/);
+  assert.match(volumeTools(index, {}).read_volume.definition.description, /Use só quando ele pedir as páginas exatas de um volume dele \(nunca para montar coleções\)/);
   const schema = collectionTools(index).propose_collection.definition.input_schema.properties.order.items.properties;
   assert.equal(schema.endPage.type, 'integer');
+});
+
+test('a page that does not arrive in time is given up, without stopping the reading; stopping stops it at once', async () => {
+  const { withTimeLimit } = await import('../src/volume-map.js');
+  assert.equal(await withTimeLimit(async () => 'page', null, 1000), 'page');
+  let seen = null;
+  await assert.rejects(withTimeLimit(signal => { seen = signal; return new Promise(() => {}); }, null, 30), { name: 'TimeoutError' });
+  assert.equal(seen.aborted, true, 'the stalled read is told to stop');
+  const outer = new AbortController();
+  const stopped = withTimeLimit(() => new Promise(() => {}), outer.signal, 60000);
+  outer.abort();
+  await assert.rejects(stopped, { name: 'AbortError' });
+  const already = new AbortController(); already.abort();
+  await assert.rejects(withTimeLimit(async () => 'x', already.signal, 1000), { name: 'AbortError' });
+});
+
+test('pages are read three at a time and kept in order; a page that fails is left blank and the reading goes on', async () => {
+  const { readPagesInLanes } = await import('../src/volume-map.js');
+  let inFlight = 0, most = 0; const done = [];
+  const delays = { 1: 30, 2: 5, 3: 20, 4: 1, 5: 10, 6: 2, 7: 15 };
+  const cells = await readPagesInLanes([1, 2, 3, 4, 5, 6, 7], async page => {
+    inFlight++; most = Math.max(most, inFlight);
+    await new Promise(resolve => setTimeout(resolve, delays[page]));
+    inFlight--;
+    if (page === 4) throw new Error('did not arrive');
+    return `picture ${page}`;
+  }, { lanes: 3, onPage: page => done.push(page) });
+  assert.equal(most, 3, 'three pages at a time');
+  assert.deepEqual(cells.map(cell => cell.page), [1, 2, 3, 4, 5, 6, 7], 'in page order, whatever arrives first');
+  assert.equal(cells[3].image, null, 'the page that failed is left blank');
+  assert.equal(cells[6].image, 'picture 7');
+  assert.equal(done.length, 7, 'every page counts in the progress');
+});
+
+test('many pages in a row that do not arrive stop the reading; stopping stops it', async () => {
+  const { readPagesInLanes } = await import('../src/volume-map.js');
+  const failures = { inARow: 0 }, done = [];
+  await assert.rejects(readPagesInLanes([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], async () => { throw new Error('offline'); }, { lanes: 3, failures, maxInARow: 8, brokenMessage: 'connection gone', onPage: page => done.push(page) }), /connection gone/);
+  assert.ok(done.length < 8, 'it stops instead of mapping blank pages');
+  // The count goes across sheets, and a page that arrives starts it again.
+  const across = { inARow: 6 };
+  const cells = await readPagesInLanes([1, 2, 3], async page => { if (page === 1) throw new Error('x'); return page; }, { lanes: 1, failures: across, maxInARow: 8 });
+  assert.equal(cells.length, 3); assert.equal(across.inARow, 0);
+  const stop = new AbortController();
+  const stopped = readPagesInLanes([1, 2, 3, 4], async () => { stop.abort(); throw new DOMException('stopped', 'AbortError'); }, { signal: stop.signal });
+  await assert.rejects(stopped, { name: 'AbortError' });
+});
+
+test('collection tips: a volume already read gives its map for free; the detailed tip of one volume gets its map and its place in the order', async () => {
+  const { tipsRequest, detailTipPrompt, detailTipRequest } = await import('../src/assistant.js');
+  const MB = 1024 * 1024;
+  const comics = [
+    { id: 'o1', name: 'X-Men Omnibus Vol 2.cbr', size: 900 * MB, path: 'Marvel/X-Men', source: 'mega', format: 'cbr', metadata: { title: 'X-Men Omnibus Vol 2' } },
+    { id: 'i1', name: 'Uncanny X-Men 146.cbr', size: 40 * MB, path: 'Marvel/X-Men', source: 'mega', format: 'cbr', metadata: { title: 'Uncanny X-Men 146' } },
+  ];
+  const index = buildLibraryIndex({ comics, progress: {} }, { folderOf: c => c.path.split('/').join(' / ') });
+  const collection = { id: 'col', name: 'Days of Future Past', ordered: true, comicIds: ['o1', 'i1'], missing: [], notes: { o1: { text: 'Só Uncanny X-Men #141 e #142.' } } };
+  const map = { version: 1, pages: 46, method: 'pages', parts: [{ start: 1, end: 4, kind: 'front', label: 'X-Men Omnibus' }, { start: 5, end: 25, kind: 'issue', label: 'Uncanny X-Men #141' }, { start: 26, end: 43, kind: 'issue', label: 'Uncanny X-Men #142' }, { start: 44, end: 46, kind: 'extra', label: null }] };
+  const comicsById = new Map(comics.map(c => [c.id, c]));
+  const plain = tipsRequest(collection, index, { comicsById });
+  assert.doesNotMatch(plain, /Mapa do volume/, 'nothing read, nothing sent');
+  const withMap = tipsRequest(collection, index, { comicsById, maps: new Map([['o1', map]]) });
+  assert.match(withMap, /1\. \[\[c1\]\] X-Men Omnibus Vol 2 .*dica atual: Só Uncanny X-Men #141 e #142\.\n   Mapa do volume \(já lido do arquivo\): 46 páginas, lido página por página\. Partes, na ordem:\n   - págs\. 1–4: X-Men Omnibus \(abertura do volume\)\n   - págs\. 5–25: Uncanny X-Men #141 \(edição\)/);
+  assert.match(withMap, /\n2\. \[\[c2\]\] Uncanny X-Men 146/, 'the next item stays on its own line');
+  const asked = detailTipRequest(collection, index, comics[0], volumeMapText(map, 'X-Men Omnibus Vol 2'), { comicsById, progress: { o1: { pageCount: 46 } } });
+  assert.match(asked, /^Coleção: Days of Future Past\nItens, na ordem:\n► 1\. \[\[c1\]\] X-Men Omnibus Vol 2 — 46 páginas — dica atual: Só Uncanny X-Men #141 e #142\.\n2\. \[\[c2\]\] Uncanny X-Men 146\n/);
+  assert.match(asked, /Volume: \[\[c1\]\] X-Men Omnibus Vol 2 \(arquivo: X-Men Omnibus Vol 2\.cbr\)\nMapa do volume: X-Men Omnibus Vol 2 — 46 páginas, lido página por página\. Partes, na ordem:\n- págs\. 1–4/);
+  assert.match(asked, /págs\. 26–43: Uncanny X-Men #142 \(edição\)/); assert.match(asked, /Escreva a dica detalhada deste volume, com as páginas exatas\.$/);
+  const prompt = detailTipPrompt('pt-BR');
+  assert.match(prompt, /UM volume/); assert.match(prompt, /As páginas do mapa são as certas/); assert.match(prompt, /set_reading_tips uma vez só, com uma dica só/);
+  assert.match(prompt, /em endPage, a última página da parte/); assert.match(prompt, /trechos separados/); assert.match(prompt, /português do Brasil/); assert.doesNotMatch(prompt, /read_volume/);
+  // Only that volume's tip can be written.
+  let saved = null;
+  const tools = tipsTools(index, { comicIds: ['o1'] }, { onTips: notes => { saved = notes; } });
+  tools.set_reading_tips.run({ tips: [{ ref: 'c1', note: 'Leia as págs. 5 a 43: Uncanny X-Men #141 e #142.', chapter: 'Uncanny X-Men #141', page: 5, endPage: 43 }, { ref: 'c2', note: 'other' }] });
+  assert.deepEqual(saved, { o1: { text: 'Leia as págs. 5 a 43: Uncanny X-Men #141 e #142.', chapter: 'Uncanny X-Men #141', page: 5, endPage: 43 } });
 });

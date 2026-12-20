@@ -20,6 +20,45 @@ const clean = (value, max = 80) => String(value ?? '').replace(/[\u0000-\u001f]/
 const abortError = () => new DOMException('Volume reading cancelled.', 'AbortError');
 const check = signal => { if (signal?.aborted) throw abortError(); };
 
+/**
+ * Runs work(signal) for at most `ms` (a page that does not arrive must not stop
+ * the whole reading); stopping `outer` stops it too.
+ */
+export async function withTimeLimit(work, outer, ms) {
+  if (outer?.aborted) throw outer.reason || abortError();
+  const controller = new AbortController(), stop = () => controller.abort(outer?.aborted ? outer.reason : new DOMException('The page took too long.', 'TimeoutError'));
+  outer?.addEventListener('abort', stop, { once: true });
+  const timer = setTimeout(stop, ms);
+  try {
+    return await Promise.race([work(controller.signal), new Promise((resolve, reject) => controller.signal.addEventListener('abort', () => reject(controller.signal.reason || abortError()), { once: true }))]);
+  } finally { clearTimeout(timer); outer?.removeEventListener('abort', stop); }
+}
+
+/**
+ * Reads the pages of one sheet a few at a time (the cloud answers faster that
+ * way), keeping them in page order. A page that cannot be read becomes an empty
+ * cell and the reading goes on; many in a row (counted across sheets in
+ * `failures`) mean the connection is gone, and the reading stops.
+ */
+export async function readPagesInLanes(pages, read, { lanes = 3, signal, onPage, failures = { inARow: 0 }, maxInARow = 8, brokenMessage = 'Too many pages could not be read.' } = {}) {
+  const cells = new Array(pages.length); let next = 0, broken = null;
+  const lane = async () => {
+    while (next < pages.length && !broken) {
+      check(signal);
+      const at = next++, page = pages[at]; let image = null;
+      try { image = await read(page); failures.inARow = 0; }
+      catch (error) {
+        if (signal?.aborted) throw error;
+        if (++failures.inARow >= maxInARow) { broken ||= new Error(brokenMessage); throw broken; }
+      }
+      if (broken) return;
+      cells[at] = { page, image }; onPage?.(page);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(lanes, pages.length)) }, lane));
+  return cells;
+}
+
 /** The first JSON object in a text (the AI's answer), or null. */
 export function jsonIn(text) {
   const value = String(text || '');

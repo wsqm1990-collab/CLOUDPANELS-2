@@ -238,7 +238,8 @@ test('the details file inside comics is read for the AI, three at a time, with a
   const out = (await tools.read_comic_details.run({ refs: [...refs, 'c999999', `[[${refs[0]}]]`] })).split(/\n(?=\[\[|c\d)/);
   assert.equal(out.length, 6, 'one entry each, the repeated one once');
   assert.match(out[0], /Série: Series 7; Volume: 2015; Número: 1; Ano: 2015; Editora: Marvel; Páginas: 640\n   Capítulos \(página onde começa\): 1\) pág\. 1 — Uncanny X-Men 141; 2\) pág\. 25 — Uncanny X-Men 142$/);
-  assert.match(out[1], /sem ficha ComicInfo; Páginas: 412\n   O arquivo não marca onde começa cada capítulo: para as páginas exatas, use read_volume nele\./); assert.match(out[2], /só arquivos CBZ têm\); para as páginas de um volume grande, use read_volume nele\./);
+  assert.match(out[1], /sem ficha ComicInfo; Páginas: 412\n   O arquivo não marca onde começa cada capítulo\.$/); assert.match(out[2], /só arquivos CBZ têm\)\.$/);
+  assert.doesNotMatch(out.join('\n'), /read_volume/, 'reading a whole volume is never suggested here: it takes minutes');
   assert.match(out[3], /não deu para ler agora \(MEGA desconectado\)/);
   assert.match(out[5], /c999999: não é um código/);
   assert.ok(most <= 3, 'three at a time at most'); assert.equal(asked.length, 5);

@@ -5,16 +5,22 @@
 // where available. After a long time without any touch the screen may turn off
 // again as usual, so a comic left open does not drain the battery.
 export const KEEP_AWAKE_IDLE_MS = 15 * 60 * 1000;
+// The iPad app has one "keep awake" switch for everything that wants the
+// screen on (an open comic, a volume being read): it is let go only when none
+// of them holds it any more.
+const holdersOf = new WeakMap();
+const holdersFor = handler => { let set = holdersOf.get(handler); if (!set) holdersOf.set(handler, set = new Set()); return set; };
 
 export function createKeepAwake({ idleMs = KEEP_AWAKE_IDLE_MS, win = globalThis.window, doc = globalThis.document, nav = globalThis.navigator,
   setTimer = (callback, ms) => setTimeout(callback, ms), clearTimer = id => clearTimeout(id) } = {}) {
   let wanted = false, awake = false, timer, lock = null, requesting = false;
+  const me = {};
   const native = () => { try { return win?.webkit?.messageHandlers?.keepAwake || null; } catch { return null; } };
   const visible = () => !doc || doc.visibilityState !== 'hidden';
 
   function holdScreen() {
     const handler = native();
-    if (handler) { try { handler.postMessage(true); } catch { /* Not available. */ } return; }
+    if (handler) { holdersFor(handler).add(me); try { handler.postMessage(true); } catch { /* Not available. */ } return; }
     if (lock || requesting || typeof nav?.wakeLock?.request !== 'function' || !visible()) return;
     requesting = true;
     let request;
@@ -28,7 +34,7 @@ export function createKeepAwake({ idleMs = KEEP_AWAKE_IDLE_MS, win = globalThis.
   }
   function releaseScreen() {
     const handler = native();
-    if (handler) { try { handler.postMessage(false); } catch { /* Not available. */ } }
+    if (handler) { const holders = holdersFor(handler); holders.delete(me); if (!holders.size) { try { handler.postMessage(false); } catch { /* Not available. */ } } }
     const held = lock; lock = null;
     if (held) { try { void Promise.resolve(held.release?.()).catch(() => {}); } catch { /* Already released. */ } }
   }
