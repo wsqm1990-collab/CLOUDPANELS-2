@@ -13,6 +13,7 @@ import { stepReadingPosition, spreadPartners } from './reader-position.js';
 import { PageThumbnails, pageThumbnailComicKey, createThumbnailWorker, shrinkPage, fitInside, cropPage } from './page-thumbnails.js';
 import { toCropped, toWhole } from './page-crop.js';
 import { createKeepAwake } from './keep-awake.js';
+import { tipStretches, tipPosition, stretchLeft, shortChapter } from './tip-pages.js';
 import { createSpeaker, linesForStep, panelsKeyOf, requestPageScript, pageImageForScript, scriptKey, ScriptDisk, sceneForStep, requestTranslations, linesAtPoint, worthRetrying, TRANSLATE_NAMES } from './read-aloud.js';
 import { createNaturalVoice, createCast, voicePlan, naturalVoiceSupported, TTS_BYTES, CAST } from './natural-voice.js';
 import { createSoundscape } from './soundscape.js';
@@ -159,7 +160,7 @@ export class ReadingRangeBuffer {
 }
 ReadingRangeBuffer.CHUNK = 4 * MiB;
 
-export function createReaderController({ store, onChange, onActivity, onCoverFirstPage, onNextComic, nextFrom } = {}) {
+export function createReaderController({ store, onChange, onActivity, onCoverFirstPage, onNextComic, nextFrom, readingTip } = {}) {
   if (!store) throw new Error('The reader needs a library store.');
   const element = id => { const node = document.getElementById(id); if (!node) throw new Error(`Missing reader control: ${id}`); return node; };
   const dialog = element('reader'), stage = element('reader-stage'), image = element('reader-image');
@@ -188,6 +189,49 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
   const translationCard = document.createElement('div'); translationCard.className = 'reader-translation'; translationCard.id = 'reader-translation'; translationCard.setAttribute('role', 'status'); translationCard.hidden = true; shell.append(translationCard);
   let voiceNoteTimer;
   function showVoiceNote(message, duration = 5000) { clearTimeout(voiceNoteTimer); voiceNote.textContent = message; voiceNote.hidden = false; voiceNoteTimer = setTimeout(() => { voiceNote.hidden = true; }, duration); }
+  // A collection's reading tip for this volume: marks outside the page only. With the
+  // controls shown, a badge says where the reader is in the part to read; the page strip
+  // frames the tip's pages; and a short note says when a part ends (it can be turned off).
+  const tipBadge = document.createElement('div'); tipBadge.className = 'reader-tip-badge'; tipBadge.id = 'reader-tip-badge'; tipBadge.hidden = true; shell.append(tipBadge);
+  const tipNote = document.createElement('div'); tipNote.className = 'reader-tip-note'; tipNote.id = 'reader-tip-note'; tipNote.setAttribute('role', 'status'); tipNote.hidden = true; shell.append(tipNote);
+  let tip = null, tipShownPage = -1, tipNoteTimer;
+  const tipNoted = new Set(), tipNotices = () => store.state.settings.readerTipNotices !== false;
+  function tipWords() {
+    const lang = language();
+    if (lang === 'pt-BR') return { inside: (at, of, end) => `✦ ${at} de ${of} · até a p. ${end}`, before: page => `✦ próximo: p. ${page}`, after: '✦ Fim da dica', start: '✦ A dica começa aqui', partEnd: page => `✦ Fim do trecho · próximo: p. ${page}`, tipEnd: next => next ? `✦ Fim da dica · próxima: ${next}` : '✦ Fim da dica', notices: 'Avisos das dicas de leitura (fim de cada trecho)', on: 'Sim', off: 'Não' };
+    if (lang === 'es') return { inside: (at, of, end) => `✦ ${at} de ${of} · hasta la p. ${end}`, before: page => `✦ siguiente: p. ${page}`, after: '✦ Fin del consejo', start: '✦ El consejo empieza aquí', partEnd: page => `✦ Fin del tramo · siguiente: p. ${page}`, tipEnd: next => next ? `✦ Fin del consejo · siguiente: ${next}` : '✦ Fin del consejo', notices: 'Avisos de los consejos de lectura (fin de cada tramo)', on: 'Sí', off: 'No' };
+    return { inside: (at, of, end) => `✦ ${at} of ${of} · to p. ${end}`, before: page => `✦ next: p. ${page}`, after: '✦ End of the tip', start: '✦ The tip starts here', partEnd: page => `✦ End of this part · next: p. ${page}`, tipEnd: next => next ? `✦ End of the tip · next: ${next}` : '✦ End of the tip', notices: 'Reading tip notices (end of each part)', on: 'On', off: 'Off' };
+  }
+  function loadTip(value) {
+    tip = null; tipShownPage = -1; tipNoted.clear(); clearTimeout(tipNoteTimer); tipNote.hidden = true; tipBadge.hidden = true;
+    try { const found = readingTip?.(value), stretches = tipStretches(found?.note); if (stretches.length) tip = { stretches, next: String(found?.next || '').slice(0, 80) }; } catch { tip = null; }
+  }
+  // The badge sits right above the bottom bar (and the line of text over it, when there is one).
+  function placeTipBadge() {
+    const parent = tipBadge.offsetParent, bar = dialog.querySelector('.reader-toolbar');
+    if (tipBadge.hidden || !parent || !bar) return;
+    let top = bar.getBoundingClientRect().top;
+    const line = status.getBoundingClientRect();
+    if (line.height > 0 && line.top < top && top - line.bottom < 40) top = line.top;
+    const below = parent.getBoundingClientRect().bottom - top;
+    if (below > 0 && below < parent.clientHeight) tipBadge.style.bottom = `${Math.round(below + 8)}px`;
+  }
+  if (typeof ResizeObserver === 'function') { const watch = new ResizeObserver(() => placeTipBadge()); watch.observe(dialog.querySelector('.reader-toolbar')); watch.observe(status); }
+  function showTipNote(message) { clearTimeout(tipNoteTimer); tipNote.textContent = message; tipNote.hidden = false; tipNoteTimer = setTimeout(() => { tipNote.hidden = true; }, 2800); }
+  function syncTip() {
+    const ready = Boolean(tip && book && currentPage >= 0 && !loading && !editing);
+    if (!ready) { tipBadge.hidden = true; return; }
+    const position = tipPosition(tip.stretches, currentPage + 1), words = tipWords();
+    const label = !position ? '' : position.kind === 'inside' ? words.inside(position.at, position.of, position.part.endPage)
+      : position.kind === 'before' ? words.before(position.part.page) : position.kind === 'start' ? words.start : words.after;
+    if (tipBadge.textContent !== label) tipBadge.textContent = label;
+    tipBadge.hidden = !label; tipBadge.classList.toggle('inside', position?.kind === 'inside' || position?.kind === 'start'); placeTipBadge();
+    if (turning || currentPage === tipShownPage) return;
+    // A part just ended (a page turn forward past its last page): say what comes next, once.
+    const left = tipShownPage >= 0 ? stretchLeft(tip.stretches, tipShownPage + 1, currentPage + 1) : null;
+    tipShownPage = currentPage;
+    if (left && tipNotices() && !tipNoted.has(left.index)) { tipNoted.add(left.index); showTipNote(left.next ? words.partEnd(left.next.page) : words.tipEnd(tip.next)); }
+  }
   buttons.fit.after(fillButton, panButton); shell.append(resumeButton); dialog.classList.add('reader-overlay-controls');
   buttons.next.after(featureButtons.navigate); dialog.querySelector('.reader-panel-controls').append(featureButtons.bookmarks, featureButtons.appearance);
   dialog.querySelector('.reader-panel-controls').prepend(immersiveButton, fullscreenButton); shell.append(restoreButton);
@@ -1032,7 +1076,7 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
     dialog.classList.toggle('reader-panning', panMode);
     dialog.classList.toggle('reader-fit-fill', fitMode() === 'fill' && !editing && !guided);
     dialog.classList.toggle('reader-fit-screen', fitMode() === 'screen' && !editing && !guided);
-    syncGestureMode(); syncQuickNavigation(); syncListenButtons();
+    syncGestureMode(); syncQuickNavigation(); syncListenButtons(); syncTip();
     if (!navigationSessionShown && ready && !loading && !analysisPending && positionCommitted) {
       navigationSessionShown = true; navigationTimer.reveal();
     }
@@ -1462,6 +1506,16 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
       });
       cells.push(cell);
     }
+    // A collection's reading tip: its pages framed in green, joined by a line, the first of
+    // each part named; with every part's end known, the other pages are faded.
+    const parts = tip?.stretches || [], ends = parts.length > 0 && parts.every(part => part.endPage);
+    cells.forEach((cell, index) => {
+      const page = index + 1, part = parts.find(other => page >= other.page && page <= (other.endPage || other.page));
+      if (!part) { if (ends) { cell.classList.add('tip-other'); cell.dataset.tip = 'out'; } return; }
+      cell.classList.add('tip-page'); cell.dataset.tip = page === part.page ? 'start' : 'in';
+      if (page === part.page) { cell.classList.add('tip-first'); const mark = document.createElement('span'); mark.className = 'reader-thumb-tip'; mark.textContent = shortChapter(part.chapter) || '✦'; cell.querySelector('.reader-thumb-frame').append(mark); }
+      if (page === (part.endPage || part.page)) cell.classList.add('tip-last');
+    });
     // Right-to-left comics run from the right, like their pages.
     strip.append(...(rtl() ? [...cells].reverse() : cells));
     const centre = (index, smooth = false) => {
@@ -1533,7 +1587,13 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
     number.addEventListener('input', () => { if (number.value) preview(number.value, { follow: true }); });
     number.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); go(); } });
     row.append(numberLabel); popupButton(row, labels.go, go, true); popupButton(row, labels.cancel, hidePopup);
-    menu.append(output, strip, slider, row); preview(slider.value);
+    // Under the slider, the tip's parts in green (where to drag to).
+    const track = document.createElement('div'); track.className = 'reader-tip-track'; track.id = 'reader-tip-track'; track.setAttribute('aria-hidden', 'true');
+    for (const part of parts) {
+      const count = book.pageCount, start = (part.page - 1) / count, end = Math.min(count, part.endPage || part.page) / count, span = document.createElement('span');
+      span.style.left = `${(rtl() ? 1 - end : start) * 100}%`; span.style.width = `${Math.max(0.8, (end - start) * 100)}%`; track.append(span);
+    }
+    menu.append(output, strip, slider, ...(parts.length ? [track] : []), row); preview(slider.value);
     centre(currentPage); requestAnimationFrame(() => { if (popup === menu) centre(currentPage); });
     slider.focus({ preventScroll: true });
   }
@@ -1716,6 +1776,11 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
     for (const [value, label] of [['on', language() === 'pt-BR' ? 'Sim (apaga após 15 min sem toque)' : language() === 'es' ? 'Sí (se apaga tras 15 min sin tocar)' : 'On (sleeps after 15 min without a touch)'], ['off', language() === 'pt-BR' ? 'Não' : 'Off']]) { const option = document.createElement('option'); option.value = value; option.textContent = label; awakeSelect.append(option); }
     awakeSelect.value = keepAwakeEnabled() ? 'on' : 'off'; awakeField.append(awakeSelect);
     awakeSelect.addEventListener('change', () => { saveAppearance({ readerKeepAwake: awakeSelect.value === 'on' }); if (keepAwakeEnabled() && comic) keepAwake.start(); else keepAwake.stop(); });
+    const tipField = document.createElement('label'); tipField.className = 'reader-navigation-setting'; tipField.textContent = tipWords().notices;
+    const tipSelect = document.createElement('select'); tipSelect.id = 'reader-tip-notices';
+    for (const [value, label] of [['on', tipWords().on], ['off', tipWords().off]]) { const option = document.createElement('option'); option.value = value; option.textContent = label; tipSelect.append(option); }
+    tipSelect.value = tipNotices() ? 'on' : 'off'; tipField.append(tipSelect);
+    tipSelect.addEventListener('change', () => { saveAppearance({ readerTipNotices: tipSelect.value === 'on' }); if (!tipNotices()) { clearTimeout(tipNoteTimer); tipNote.hidden = true; } });
     const turnField = document.createElement('label'); turnField.className = 'reader-navigation-setting'; turnField.textContent = turnModeLabels().title;
     const turnSelect = document.createElement('select'); turnSelect.id = 'reader-turn-mode';
     for (const value of ['both', 'swipe', 'tap']) { const option = document.createElement('option'); option.value = value; option.textContent = turnModeLabels()[value]; turnSelect.append(option); }
@@ -1762,7 +1827,7 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
       if (!book || currentPage < 0) return;
       clearDecoded(); void showPage(currentPage, basePanel(), { targetOverview: overview });
     });
-    menu.append(backgrounds, cropField, turnField, quickField, quickNote, quickChoices, resistanceField, navigationField, animationField, durationField, overviewField, awakeField, actions);
+    menu.append(backgrounds, cropField, turnField, quickField, quickNote, quickChoices, resistanceField, navigationField, animationField, durationField, overviewField, awakeField, tipField, actions);
     if (scroll > 0) menu.scrollTop = scroll;
     if (focus) menu.querySelector(`#${CSS.escape(focus)}`)?.focus({ preventScroll: true }); else menu.querySelector('input')?.focus({ preventScroll: true });
   }
@@ -3421,6 +3486,7 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
     // Closing stops reading aloud; opening the next comic of the folder keeps it going.
     if (closeDialog) { stopAloud({ why: 'reader closed' }); backgroundStop(); natural?.dispose(); natural = null; if (lockScreen.locked) { lockScreen.unlock(); lockEnded({ quiet: true }); } } else { aloud.key = ''; aloud.token++; speaker.cancel(); soundscape.stopVoices(); }
     navigationTimer.reset(); navigationSessionShown = false; navigationPointerFocus = false; slideHintShown = false; keepAwake.stop(); thumbWorker.stop(); aheadBlobs.clear();
+    tip = null; tipShownPage = -1; clearTimeout(tipNoteTimer); tipNote.hidden = true; tipBadge.hidden = true;
     const wasReading = Boolean(comic);
     if (comic && book && currentPage >= 0) persist(false, { observe: false });
     clearTimeout(persistenceTimer); persistenceTimer = undefined;
@@ -3560,7 +3626,7 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
     // (a collection's reading tip: "open at chapter 8").
     async open(value, source, { fromStart = false, atPage = null } = {}) {
       teardown({ closeDialog: false, notifyChange: false });
-      comic = value; sessionController = new AbortController();
+      comic = value; sessionController = new AbortController(); loadTip(value);
       const mySerial = serial, currentSession = sessionController;
       const start = Number.isInteger(atPage) && atPage >= 0 ? atPage : null;
       const saved = fromStart || start !== null ? undefined : store.state.progress[value.id]; overview = false; guided = Boolean(store.state.settings.readerGuided); panel = saved?.panel || 0;
