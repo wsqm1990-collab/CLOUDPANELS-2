@@ -282,6 +282,13 @@ const reader = createReaderController({
     return {comic,source};
   },
   nextFrom:current=>throughCollection(current)?'collection':'folder',
+  // The reading tip of the volume being read through a collection (the reader marks its pages).
+  readingTip:current=>{
+    const through=throughCollection(current),note=through?.ordered?through.notes?.[current?.id]:null;
+    if(!note)return null;
+    const next=nextComicIn(current,through);
+    return {note,next:next?(next.metadata?.title||next.name||''):''};
+  },
   onChange:()=>{mainDirty=true;queueMainRefresh();scheduleSync();cloudState.dirty=true;scheduleCloudSync();},
   onActivity:({busy,open})=>{
     covers.setForegroundBusy(Boolean(busy||open));

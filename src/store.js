@@ -152,6 +152,8 @@ function settings(value, previous = defaultState().settings) {
     readerSpread: typeof value.readerSpread === 'boolean' ? value.readerSpread : previous.readerSpread !== false,
     readerSlideWide: typeof value.readerSlideWide === 'boolean' ? value.readerSlideWide : previous.readerSlideWide !== false,
     readerKeepAwake: typeof value.readerKeepAwake === 'boolean' ? value.readerKeepAwake : previous.readerKeepAwake !== false,
+    // The short note in the reader when a part of a collection's reading tip ends: on at first.
+    readerTipNotices: typeof value.readerTipNotices === 'boolean' ? value.readerTipNotices : previous.readerTipNotices !== false,
     // Crop borders (plain black or white margins cut off): optional, off at first.
     readerCropBorders: typeof value.readerCropBorders === 'boolean' ? value.readerCropBorders : previous.readerCropBorders === true,
     // Readable balloons in Panel view (balloons brought close, at the size chosen): optional, off at first.

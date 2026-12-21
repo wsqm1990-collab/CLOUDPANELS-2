@@ -210,3 +210,17 @@ test('collection tips: a volume already read gives its map for free; the detaile
   tools.set_reading_tips.run({ tips: [{ ref: 'c1', note: 'Leia as págs. 5 a 43: Uncanny X-Men #141 e #142.', chapter: 'Uncanny X-Men #141', page: 5, endPage: 43 }, { ref: 'c2', note: 'other' }] });
   assert.deepEqual(saved, { o1: { text: 'Leia as págs. 5 a 43: Uncanny X-Men #141 e #142.', chapter: 'Uncanny X-Men #141', page: 5, endPage: 43 } });
 });
+
+test('a detailed tip can keep separate parts of a volume (each with its pages)', async () => {
+  const { detailTipPrompt } = await import('../src/assistant.js');
+  const comics = [{ id: 'o1', name: 'X-Men Omnibus Vol 2.cbr', size: 900 * 1024 * 1024, path: 'Marvel', source: 'mega', format: 'cbr', metadata: { title: 'X-Men Omnibus Vol 2' } }];
+  const index = buildLibraryIndex({ comics, progress: {} }, { folderOf: () => 'Marvel' });
+  let saved = null;
+  const tools = tipsTools(index, { comicIds: ['o1'] }, { onTips: notes => { saved = notes; } });
+  assert.ok(tools.set_reading_tips.definition.input_schema.properties.tips.items.properties.parts, 'the tool takes the parts');
+  tools.set_reading_tips.run({ tips: [{ ref: 'c1', note: 'Leia as págs. 26 a 43 (#142) e 120 a 140 (#145).', chapter: 'Uncanny X-Men #142', page: 26, endPage: 43,
+    parts: [{ page: 26, endPage: 43, chapter: 'Uncanny X-Men #142' }, { page: 120, endPage: 140, chapter: 'Uncanny X-Men #145' }] }] });
+  assert.deepEqual(saved.o1.parts, [{ page: 26, endPage: 43, chapter: 'Uncanny X-Men #142' }, { page: 120, endPage: 140, chapter: 'Uncanny X-Men #145' }]);
+  assert.match(detailTipPrompt('en'), /informe todos em parts \(page, endPage e chapter de cada trecho\)/);
+  assert.match(tipsPrompt('en'), /com trechos separados, informe todos em parts/); assert.match(systemPrompt('(resumo)', 'en'), /com trechos separados, informe todos em parts/);
+});

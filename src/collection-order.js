@@ -162,6 +162,23 @@ export function cleanNote(value) {
   if (Number.isInteger(page) && page >= 1 && page <= 100000) note.page = page;
   // The last page of the part to read (only with its first page, and not before it).
   if (note.page && Number.isInteger(endPage) && endPage >= note.page && endPage <= 100000) note.endPage = endPage;
+  // Separate stretches to read (as #141–142, then #145), each with its first and
+  // last page, in page order; the first one is also the tip's page and endPage.
+  if (Array.isArray(value.parts)) {
+    const parts = [];
+    for (const part of value.parts.slice(0, 12)) {
+      const first = Number(part?.page), last = Number(part?.endPage), label = clean(part?.chapter, 60);
+      if (!Number.isInteger(first) || first < 1 || first > 100000 || !Number.isInteger(last) || last < first || last > 100000) continue;
+      if (parts.some(other => other.page === first)) continue;
+      parts.push(label ? { page: first, endPage: last, chapter: label } : { page: first, endPage: last });
+    }
+    parts.sort((a, b) => a.page - b.page);
+    if (parts.length) {
+      note.page = parts[0].page; note.endPage = parts[0].endPage;
+      if (parts[0].chapter) note.chapter = parts[0].chapter;
+      if (parts.length > 1) note.parts = parts;
+    }
+  }
   if (value.doubtful === true) note.doubtful = true;
   return note;
 }
@@ -220,7 +237,7 @@ export function proposeCollection(input, { byRef, comicsById, collections = [] }
       if (seen.has(id)) { repeated.push(code); continue; }
       seen.add(id); comicIds.push(id);
       if (extra(item)) extras.push(id);
-      const note = typeof item === 'object' ? cleanNote({ text: item.note, chapter: item.chapter, page: item.page, endPage: item.endPage }) : null;
+      const note = typeof item === 'object' ? cleanNote({ text: item.note, chapter: item.chapter, page: item.page, endPage: item.endPage, parts: item.parts }) : null;
       if (note) notes[id] = note;
       for (const entry of waiting) missing.push({ ...entry, before: id });
       waiting = [];
