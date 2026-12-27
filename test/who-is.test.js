@@ -181,6 +181,9 @@ test('who is on the page, for their articles: first who speaks in the balloon to
   const names = parseNames(JSON.stringify({ names: [{ line: 1, name: 'Chuck', who: 'Professor X (Charles Xavier)', wiki: 'Professor X' }, { line: 1, name: 'Sinister', who: 'Mister Sinister' }, { line: 4, name: 'Genosha', who: 'Genosha', kind: 'place', wiki: 'Genosha' }], speakers: [{ name: 'Cyclops', who: 'Cyclops (Scott Summers)', wiki: 'Cyclops (Marvel Comics)' }] }), lines);
   assert.deepEqual(names.lines[0], [{ name: 'Chuck', who: 'Professor X (Charles Xavier)', kind: 'other', wiki: 'Professor X' }, { name: 'Sinister', who: 'Mister Sinister', kind: 'other' }]);
   assert.deepEqual(peopleOn(names, lines, [0]).map(person => person.name), ['Cyclops', 'Chuck', 'Sinister', 'Genosha']); assert.deepEqual(peopleOn(names, lines, [3]).map(person => person.name), ['Genosha', 'Cyclops', 'Chuck', 'Sinister']);
+  // Who someone really is, a secret of the comic: told to the AI as such, and no link to an article with the other name.
+  const secret = parseNames(JSON.stringify({ names: [{ line: 1, name: 'Sinister', who: 'Sinister', wiki: 'Somebody Else', secret: true }], speakers: [] }), lines).lines[0][0];
+  assert.equal(secret.secret, true); assert.match(cardRequest(secret, { comic, lines, touched: [0] }), /quem ele é de verdade é um segredo/); assert.doesNotMatch(cardRequest(names.lines[0][1], { comic, lines, touched: [0] }), /segredo/); assert.match(namesPrompt(), /add "secret":true to it/);
   assert.equal(peopleOn(names, lines, [0])[0].wiki, 'Cyclops (Marvel Comics)'); assert.deepEqual(peopleOn(null, lines, [0]), []);
 });
 
@@ -200,6 +203,11 @@ test('the card from Wikipedia: its two parts at the same time, shown while they 
   // Its words as they came: nothing before there is something to read; the second part marked as still to come.
   assert.ok(parts.length > 8); assert.ok(parts.every(part => part.name === 'Mister Sinister' && part.who)); assert.equal(parts[0].pending, true); assert.equal(parts.at(-1).pending, undefined);
   assert.ok(parts.filter(part => part.pending).every(part => !part.sofar));
+});
+test('a secret identity: more thought from the start, and no article to follow', async () => {
+  const sent = [], fetchImpl = async (url, init) => { const body = JSON.parse(init.body), tool = body.tools[0].name; sent.push(body); return stream({ tool, input: tool === 'show_who' ? { name: 'X', who: 'Y' } : { sofar: '', relations: [] } }); };
+  const card = await requestCard({ key: 'k', name: { name: 'Winter Soldier', who: 'Winter Soldier', secret: true }, context: { comic, lines, touched: [0] }, wiki: WIKI, ask: request => askAssistant({ ...request, fetchImpl }) });
+  assert.deepEqual(sent.map(body => body.output_config.effort), ['medium', 'medium']); assert.equal(card.source, undefined); assert.equal(card.sofar, '');
 });
 test('one part failing stops the card; a name Wikipedia has nothing on is looked up on the web in one go', async () => {
   let stopped = 0;

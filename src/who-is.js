@@ -30,7 +30,7 @@ export function namesPrompt() {
     'names: the names mentioned in each line.',
     '- name: as it is written in the line, in normal case, without the possessive ’s.',
     '- who: who or what it is, by the name it is best known by in this comic’s universe, with the real name or code name in brackets when the reader can already know it. Nicknames, surnames and first names count ("Chuck", "Summers", "Hank"). When you are not sure, repeat the name as written: never guess.',
-    '- The reader is in the middle of this comic: when who someone really is, or another name of theirs, only comes out in this comic or in a later one, who is just the name as written, with no hint.',
+    '- The reader is in the middle of this comic: when who someone really is, or another name of theirs, only comes out in this comic or in a later one, who is just the name as written, with no hint, and add "secret":true to it. Only then.',
     `- kind: one of ${WHO_KINDS.join(', ')}.`,
     '- wiki: the title of the English Wikipedia article about it: its own ("Gwen Stacy"), or the list it is in ("List of One Piece characters"). The reader does not see it, so here any name may be used. Empty when you do not know of one.',
     '- Include characters, teams and organisations, fictional places and planets, named objects, weapons and powers, and past stories or events called by their name.',
@@ -54,7 +54,7 @@ export function parseNames(reply, lines) {
   let data = null;
   if (start >= 0 && end > start) { try { data = JSON.parse(text.slice(start, end + 1)); } catch { data = null; } }
   if (!data || typeof data !== 'object' || (!Array.isArray(data.names) && !Array.isArray(data.speakers))) throw Object.assign(new Error('The AI did not list the names of this page.'), { type: 'empty_answer' });
-  const kindOf = value => (WHO_KINDS.includes(value) ? value : 'other'), wikiOf = item => { const wiki = clean(item.wiki, 120); return wiki ? { wiki } : {}; };
+  const kindOf = value => (WHO_KINDS.includes(value) ? value : 'other'), wikiOf = item => { const wiki = clean(item.wiki, 120); return { ...(wiki ? { wiki } : {}), ...(item.secret === true ? { secret: true } : {}) }; };
   const perLine = lines.map(() => []);
   for (const item of Array.isArray(data.names) ? data.names.slice(0, 300) : []) {
     const at = Number(item?.line) - 1, name = clean(item?.name, 60), folded = foldName(name);
@@ -102,7 +102,8 @@ export function peopleOn(names, lines, touched = []) {
 // ---- The card --------------------------------------------------------------------
 
 const NO_SPOILERS = `Sem spoiler — a regra mais importante:
-- Não conte o papel dele na história que o leitor está lendo, nem nada do que acontece nela: isso ele descobre lendo. A ficha para no ponto em que essa história começa.
+- A história que ele está lendo é a desta edição (num volume, a da parte em que ele está). O que saiu antes dela, mesmo na mesma saga, ele já pode saber.
+- Não conte o papel dele na história que o leitor está lendo, nem nada do que acontece nela: isso ele descobre lendo. A ficha para no ponto em que essa história começa e nem fala desta edição.
 - Não conte nada do que vem depois dela: mortes, voltas, traições, casamentos, mudanças de lado, identidades reveladas.
 - Se algo sobre ele só é revelado nesta história ou depois dela (quem ele é de verdade, quem está por trás de alguma coisa), não conte e nem dê a entender que existe um segredo.`;
 
@@ -116,7 +117,7 @@ const FIELDS = {
 - relations: o que ele já viveu, nas histórias anteriores, com quem fala no balão e com os outros personagens desta página: até 3, primeiro quem fala no balão. with = o nome dessa pessoa; text = uma frase curta. Se nunca se encontraram antes, deixe essa pessoa de fora.`,
 };
 const SAME_NAME = '- Primeiro descubra de quem se trata. O mesmo nome pode ser de personagens diferentes em universos, épocas e versões diferentes: use a revista, o ano, quem fala e as outras falas. A versão certa é a do universo desta revista (a linha principal, Ultimate, Absolute, um Elseworlds…).';
-const SURE = `- O número da edição só entra quando você tem certeza dele; sem certeza, cite a história só pelo nome e pelo ano.
+const SURE = `- O número da edição só entra quando está nos trechos da Wikipédia ou é um marco que você sabe de cor (como The Amazing Spider-Man #121). Nos outros casos, cite a história só pelo nome da saga ou da revista e pelo ano.
 - Quem decide é você, com convicção. Nunca invente nomes, números, anos ou parentescos: o que não souber com certeza fica de fora, em vez de aparecer com dúvida. Nunca escreva na ficha que algo ficou de fora, nem por quê.`;
 const howToWrite = language => `Como escrever:
 - Em ${LANGUAGE_NAME[language] || LANGUAGE_NAME.en}, com frases curtas e palavras simples, como um amigo que entende muito de quadrinhos. Sem markdown, sem links e sem falar das fontes.
@@ -153,6 +154,7 @@ ${NO_SPOILERS}
 
 Precisão:
 ${SAME_NAME}
+- Pense bem antes de escrever. O que o balão está dizendo dele? Que histórias anteriores explicam isso, e qual foi a última antes desta edição? De que números e anos você tem certeza?
 - Junte o que você sabe de quadrinhos com os trechos da Wikipédia que vêm junto. Eles contam também o que vem depois da história que o leitor está lendo: pare antes dela. Se nem eles nem o que você sabe com certeza explicarem o que o balão diz dele, faça uma pesquisa com web_search antes de chamar show_past.
 ${SURE}
 - Se ele estreia nesta história ou só existe nela, mande sofar e relations vazios.
@@ -233,6 +235,8 @@ export function cardRequest(name, context = {}) {
   if (said) out.push('', 'O que é dito nesta página (► = o balão que ele tocou):', said);
   const guess = name.who && foldName(name.who) !== foldName(name.name) ? ` — deve ser ${clean(name.who, 90)}` : '';
   out.push('', `Nome que ele quer conhecer: "${clean(name.name, 80)}"${guess} (${KIND_NAME[name.kind] || KIND_NAME.other}${name.speaking ? '; é quem está falando no balão' : ''}).`);
+  // (Found when the names were looked for: see namesPrompt.)
+  if (name.secret) out.push('Cuidado: quem ele é de verdade é um segredo que só esta história, ou uma depois dela, revela. Escreva como se só existisse o que já se sabia dele com este nome: nada do outro nome, da vida que teve antes, nem de uma ligação com alguém que entregue ou insinue o segredo. A primeira aparição e as histórias também são só as dele com este nome.');
   return out.join('\n');
 }
 
@@ -310,11 +314,11 @@ export async function requestCard({ key, name, context, wiki = null, language = 
   if (!wiki?.start) return withTool(CARD_TOOL, cleanCard, { ...asking(cardPrompt(language), `${told}${peopleText(wiki)}\n\nEscreva a ficha dele.`, { searches: 1, effort: 'medium' }), signal, onText: searching, onPart, takePart: cleanCard });
   // (One of the two failing stops the other.)
   const both = new AbortController(), stop = () => both.abort(signal?.reason); signal?.addEventListener('abort', stop, { once: true }); if (signal?.aborted) stop();
-  const card = { v: WHO_VERSION, sofar: '', relations: [], ...(wiki.url ? { source: wiki.url } : {}) }; let begun = false, moving = false;
+  const card = { v: WHO_VERSION, sofar: '', relations: [], ...(wiki.url && !name.secret ? { source: wiki.url } : {}) }; let begun = false, moving = false;
   const show = () => { if (begun) onPart?.({ ...card, ...(moving ? {} : { pending: true }) }); };
   try {
     const [start, past] = await Promise.all([
-      withTool(START_TOOL, cleanStart, { ...asking(startPrompt(language), `${told}${quoted('Artigo da Wikipédia sobre ele (em inglês, só trechos):', wiki.start)}\n\nEscreva o começo da ficha dele.`, { searches: 0, effort: 'low' }), signal: both.signal,
+      withTool(START_TOOL, cleanStart, { ...asking(startPrompt(language), `${told}${quoted('Artigo da Wikipédia sobre ele (em inglês, só trechos):', wiki.start)}\n\nEscreva o começo da ficha dele.`, { searches: 0, effort: name.secret ? 'medium' : 'low' }), signal: both.signal,
         onPart: part => { Object.assign(card, part); begun = true; show(); }, takePart: cleanStart }),
       withTool(PAST_TOOL, cleanPast, { ...asking(pastPrompt(language), `${told}${quoted('Trechos do artigo da Wikipédia sobre ele (em inglês):', wiki.past)}${peopleText(wiki)}\n\nEscreva como ele chegou até esta história.`, { searches: 1, effort: 'medium' }), signal: both.signal, onText: searching,
         onPart: part => { if (!part.sofar && !part.relations.length) return; Object.assign(card, part); moving = true; show(); }, takePart: cleanPast }),
