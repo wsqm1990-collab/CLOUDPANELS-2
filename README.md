@@ -13,6 +13,7 @@ No iPad, abra no Safari → Compartilhar → **Adicionar à Tela de Início**. O
 - Baixar quadrinhos ou pastas inteiras para ler offline; arquivos importados ficam salvos no iPad
 - A sessão do MEGA fica lembrada no aparelho (a senha nunca é salva)
 - Assistente de quadrinhos com IA (Claude): recomendações, ordem de leitura, edições faltando, voz
+- "Who is this?" (opcional): segurar o dedo num balão mostra os nomes que estão nele; tocar num nome abre uma ficha curta, escrita a partir da Wikipédia, sem contar nada da história que está sendo lida
 - Histórico, onde você parou e preferências sincronizam pelo seu MEGA (pasta CloudPanels), para continuar em outro aparelho
 
 ## Para desenvolvedores

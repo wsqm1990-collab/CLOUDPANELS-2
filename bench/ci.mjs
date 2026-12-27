@@ -2,6 +2,8 @@
 // What the benchmark workflow does on GitHub, chosen by bench/job.json:
 //   {"mode": "run", "label": "before", "only": "A01,B02", "concurrency": 2, "budget": 28}
 //   {"mode": "grade", "runs": {"before": "<run id>", "after": "<run id>"}}
+//   {"mode": "browser", "script": "test/e2e/volume-reading.real.cjs", "data": "results/volume-real.json"}
+//   {"mode": "script", "script": "bench/who.mjs", "args": ["--only", "gwen"], "data": "results/who.json"}
 // In grade mode the results of the earlier runs are downloaded from their
 // workflow runs (artifacts) before grading.
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
@@ -90,6 +92,12 @@ if (job.mode === 'run') {
   try { execFileSync('node', [job.script], { stdio: 'inherit', env: { ...process.env, CLOUDPANELS_URL: 'http://127.0.0.1:8099/index.html' } }); }
   catch (error) { failed = error; }
   finally { server.kill(); }
+  if (job.data && existsSync(here + job.data)) printData(job.data);
+  if (failed) process.exitCode = 1;
+} else if (job.mode === 'script') {
+  // A check of one part of the app's code with the real AI (e.g. bench/who.mjs).
+  let failed = null;
+  try { run('node', [job.script, ...(job.args || [])]); } catch (error) { failed = error; }
   if (job.data && existsSync(here + job.data)) printData(job.data);
   if (failed) process.exitCode = 1;
 } else throw new Error('Unknown mode ' + job.mode);

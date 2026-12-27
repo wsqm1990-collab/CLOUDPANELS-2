@@ -13,8 +13,10 @@ export function costOf(usages, model = 'claude-sonnet-5-5') {
   let input = 0, output = 0, cacheWrite = 0, cacheRead = 0, searches = 0, fetches = 0;
   for (const u of usages || []) {
     input += u.input_tokens || 0; output += u.output_tokens || 0; cacheRead += u.cache_read_input_tokens || 0;
-    const created = u.cache_creation || {};
-    const write1h = created.ephemeral_1h_input_tokens || 0, write5m = created.ephemeral_5m_input_tokens ?? Math.max(0, (u.cache_creation_input_tokens || 0) - write1h);
+    // The total counts: after a web search it goes on growing (the pages found are
+    // kept too), while the breakdown by duration stays as it was at the start.
+    const created = u.cache_creation || {}, write1h = created.ephemeral_1h_input_tokens || 0;
+    const write5m = Math.max(created.ephemeral_5m_input_tokens || 0, (u.cache_creation_input_tokens || 0) - write1h);
     cacheWrite += write5m * p.cacheWrite5m + write1h * p.cacheWrite1h;
     searches += u.server_tool_use?.web_search_requests || 0; fetches += u.server_tool_use?.web_fetch_requests || 0;
   }
