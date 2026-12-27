@@ -677,19 +677,25 @@ export async function askWithImages({ key, system, text, images = [], signal, mo
   }
 }
 
-export async function askAssistant({ key, messages, system, onText, signal, web = true, model = ASSISTANT_MODEL, tools = {}, fetchImpl = globalThis.fetch?.bind(globalThis) }) {
+/**
+ * Asks the assistant, with the app's `tools` and the web. A tool may end the
+ * answer by itself (its `final()` says when it has what it wanted). `limits`:
+ * how much one short answer may look up (at first, as much as a question may).
+ */
+export async function askAssistant({ key, messages, system, onText, signal, web = true, model = ASSISTANT_MODEL, tools = {}, limits = {}, fetchImpl = globalThis.fetch?.bind(globalThis) }) {
+  const { searches = 5, pages = 5, pageTokens = 15000, answerTokens = 8192, rounds = 16 } = limits;
   const conversation = cleanHistory(messages).map(m => ({ role: m.role, content: m.text }));
   if (!conversation.length) throw Object.assign(new Error('There is no question to send.'), { type: 'empty' });
   let shown = '', useWeb = web, useFetch = web;
   // (A collection in reading order can take a few more lookups than a question.)
-  for (let round = 0; round < 16; round++) {
+  for (let round = 0; round < rounds; round++) {
     const toolList = Object.values(tools).map(tool => tool.definition);
-    if (useWeb) toolList.push({ type: 'web_search_20250305', name: 'web_search', max_uses: 5, blocked_domains: [...BLOCKED_SOURCES] });
+    if (useWeb) toolList.push({ type: 'web_search_20250305', name: 'web_search', max_uses: searches, blocked_domains: [...BLOCKED_SOURCES] });
     // Whole pages, only from comic reference sites (catalogues, reading orders, encyclopedias, publishers).
     // (At most 5 pages of about 15 thousand words-pieces each per round: exact data without a big bill.)
-    if (useWeb && useFetch) toolList.push({ type: 'web_fetch_20250910', name: 'web_fetch', max_uses: 5, max_content_tokens: 15000, allowed_domains: [...COMIC_SOURCES] });
+    if (useWeb && useFetch) toolList.push({ type: 'web_fetch_20250910', name: 'web_fetch', max_uses: pages, max_content_tokens: pageTokens, allowed_domains: [...COMIC_SOURCES] });
     // (Room for a long reading order in a proposed collection.)
-    const body = { model, max_tokens: 8192, system: cachedSystem(system), stream: true, messages: cachedTurns(conversation), ...(toolList.length ? { tools: toolList } : {}) };
+    const body = { model, max_tokens: answerTokens, system: cachedSystem(system), stream: true, messages: cachedTurns(conversation), ...(toolList.length ? { tools: toolList } : {}) };
     const response = await fetchImpl('https://api.anthropic.com/v1/messages', {
       method: 'POST', signal, credentials: 'omit', referrerPolicy: 'no-referrer',
       headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
@@ -721,6 +727,7 @@ export async function askAssistant({ key, messages, system, onText, signal, web 
         results.push({ type: 'tool_result', tool_use_id: block.id, content: String(output || '(vazio)').slice(0, 24000) });
       }
       if (!results.length) break;
+      if (content.some(block => block.type === 'tool_use' && tools[block.name]?.final?.())) return shown;
       conversation.push({ role: 'user', content: results });
       onText?.(shown, { library: true });
       continue;

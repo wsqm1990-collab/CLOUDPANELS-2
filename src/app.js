@@ -289,6 +289,30 @@ const reader = createReaderController({
     const next=nextComicIn(current,through);
     return {note,next:next?(next.metadata?.title||next.name||''):''};
   },
+  // Who is this?: where the open comic is (its folder, the issue inside a big volume
+  // whose map is known, the collection it is read through), the library to look in,
+  // and what its buttons do.
+  whoContext:(current,page)=>{
+    const part=volumeMaps.get(pageThumbnailComicKey(current))?.parts.find(p=>p.kind==='issue'&&p.label&&page>=p.start&&page<=p.end)||null;
+    const through=throughCollection(current);let collection=null;
+    if(through){
+      const items=collectionItems(through,new Map(store.state.comics.map(c=>[c.id,c]))),at=items.findIndex(item=>item.comic?.id===current.id);
+      collection=through.ordered&&at>=0?{name:through.name,position:at+1,total:items.length,before:items.slice(Math.max(0,at-6),at).map(item=>item.type==='comic'?item.comic.metadata?.title||item.comic.name:item.title)}:{name:through.name};
+    }
+    return {folder:comicFolderParts(current).join(' / '),part:part&&{label:part.label,start:part.start,end:part.end},collection};
+  },
+  whoIndex:()=>buildLibraryIndex(store.state,{folderOf:c=>{try{return comicFolderParts(c).join(' / ');}catch{return '';}}}),
+  onOpenStory:id=>{const comic=store.state.comics.find(c=>c.id===id);if(comic)void openComic(comic);},
+  // The assistant, already talking about that name: its card is the last answer in the conversation.
+  onAskMore:async({question,answer})=>{
+    // (An answer still coming in the assistant is stopped first: it takes its own question away.)
+    const pending=aiBusy;if(pending){pending.abort();for(let tries=0;tries<60&&aiBusy===pending;tries++)await new Promise(resolve=>setTimeout(resolve,25));}
+    if(!aiChat)aiChat=assistantStore.loadChat();
+    aiChat.push({role:'user',text:question},{role:'assistant',text:answer});assistantStore.saveChat(aiChat);
+    reader.close();clearComicSelection(true);view='assistant';document.querySelector('#search').value='';
+    // (Drawn here: the redraw that closing the reader asks for would take the focus from the text box.)
+    mainDirty=false;render();main.querySelector('textarea')?.focus({preventScroll:true});
+  },
   onChange:()=>{mainDirty=true;queueMainRefresh();scheduleSync();cloudState.dirty=true;scheduleCloudSync();},
   onActivity:({busy,open})=>{
     covers.setForegroundBusy(Boolean(busy||open));
