@@ -2,7 +2,7 @@
 // at the top (to go from one to another), who or what the name is, its origin,
 // the story so far and its relations; "More" with the other stories; "Ask more".
 // It only shows what it is given and says what was tapped: the reader does the rest.
-import { relationsFor } from './who-is.js';
+import { relationsFor, storyTitle } from './who-is.js';
 
 export const WHO_WORDS = Object.freeze({
   en: {
@@ -10,10 +10,10 @@ export const WHO_WORDS = Object.freeze({
     note: 'Press and hold a balloon: the names in it show too (under the translation, if it is on). Tap a name for a short card: who it is, the origin and what happened in earlier stories. Nothing about the story you are reading, so no spoilers. Uses the assistant’s AI with your key: a few cents per name, once (kept on this device). Off, nothing changes.',
     hint: 'Press and hold a balloon to see the names in it.',
     looking: 'Looking for names…', none: 'No names in this balloon.', namesFailed: 'Could not look for names right now.', speaking: 'speaking',
-    loading: name => `Looking up ${name}…`, checking: 'Checking the sources…', library: 'Looking in your library…',
+    loading: name => `Looking up ${name}…`, checking: 'Checking the sources…',
     origin: 'Origin', sofar: 'The story so far', relation: 'Relation', speaker: 'speaking here',
     more: 'More', moreLoading: 'Looking for the other stories…', before: 'Before this one', also: 'Also appears in', first: 'First appearance', after: 'After this one',
-    open: 'Open', notInLibrary: 'Not in your library', ask: 'Ask more', sources: 'Sources:', close: 'Close', retry: 'Try again',
+    open: 'Open', notInLibrary: 'Not found in your library', ask: 'Ask more', sources: 'Sources:', close: 'Close', retry: 'Try again',
     failed: why => `Could not find this out right now.${why ? ' ' + why : ''}`, noKey: 'This uses the assistant’s AI key. Add your key in Assistant first.',
     chatQuestion: (name, where, page) => `Who is ${name}? I am reading ${where}${page ? ` (page ${page})` : ''}.`,
   },
@@ -22,10 +22,10 @@ export const WHO_WORDS = Object.freeze({
     note: 'Segure o dedo em um balão: os nomes que estão nele também aparecem (embaixo da tradução, se ela estiver ligada). Toque num nome para ver uma ficha curta: quem é, a origem e o que aconteceu nas histórias anteriores. Nada da história que você está lendo, então sem spoiler. Usa a IA do assistente, com a sua chave: alguns centavos por nome, uma vez só (fica guardado neste aparelho). Desligado, nada muda.',
     hint: 'Segure o dedo em um balão para ver os nomes que estão nele.',
     looking: 'Procurando nomes…', none: 'Nenhum nome neste balão.', namesFailed: 'Não deu para procurar os nomes agora.', speaking: 'falando',
-    loading: name => `Pesquisando ${name}…`, checking: 'Conferindo nas fontes…', library: 'Procurando na sua biblioteca…',
+    loading: name => `Pesquisando ${name}…`, checking: 'Conferindo nas fontes…',
     origin: 'Origem', sofar: 'Até aqui', relation: 'Relação', speaker: 'falando aqui',
     more: 'Mais', moreLoading: 'Procurando as outras histórias…', before: 'Antes desta', also: 'Também aparece em', first: 'Primeira aparição', after: 'Depois desta',
-    open: 'Abrir', notInLibrary: 'Não está na sua biblioteca', ask: 'Perguntar mais', sources: 'Fontes:', close: 'Fechar', retry: 'Tentar de novo',
+    open: 'Abrir', notInLibrary: 'Não achei na sua biblioteca', ask: 'Perguntar mais', sources: 'Fontes:', close: 'Fechar', retry: 'Tentar de novo',
     failed: why => `Não deu para descobrir agora.${why ? ' ' + why : ''}`, noKey: 'Isto usa a chave da IA do assistente. Adicione sua chave no Assistente primeiro.',
     chatQuestion: (name, where, page) => `Quem é ${name}? Estou lendo ${where}${page ? ` (página ${page})` : ''}.`,
   },
@@ -34,10 +34,10 @@ export const WHO_WORDS = Object.freeze({
     note: 'Mantén el dedo sobre un globo: también se ven los nombres que hay en él (debajo de la traducción, si está activada). Toca un nombre para ver una ficha corta: quién es, su origen y lo que pasó en historias anteriores. Nada de la historia que estás leyendo, así que sin spoilers. Usa la IA del asistente, con tu clave: unos céntimos por nombre, una sola vez (se guarda en este dispositivo). Desactivado, nada cambia.',
     hint: 'Mantén el dedo sobre un globo para ver los nombres que hay en él.',
     looking: 'Buscando nombres…', none: 'No hay nombres en este globo.', namesFailed: 'No se pudieron buscar los nombres ahora.', speaking: 'hablando',
-    loading: name => `Buscando a ${name}…`, checking: 'Comprobando en las fuentes…', library: 'Buscando en tu biblioteca…',
+    loading: name => `Buscando a ${name}…`, checking: 'Comprobando en las fuentes…',
     origin: 'Origen', sofar: 'Hasta aquí', relation: 'Relación', speaker: 'hablando aquí',
     more: 'Más', moreLoading: 'Buscando las otras historias…', before: 'Antes de esta', also: 'También aparece en', first: 'Primera aparición', after: 'Después de esta',
-    open: 'Abrir', notInLibrary: 'No está en tu biblioteca', ask: 'Preguntar más', sources: 'Fuentes:', close: 'Cerrar', retry: 'Reintentar',
+    open: 'Abrir', notInLibrary: 'No la encontré en tu biblioteca', ask: 'Preguntar más', sources: 'Fuentes:', close: 'Cerrar', retry: 'Reintentar',
     failed: why => `No se pudo averiguar ahora.${why ? ' ' + why : ''}`, noKey: 'Esto usa la clave de IA del asistente. Añade tu clave en el Asistente primero.',
     chatQuestion: (name, where, page) => `¿Quién es ${name}? Estoy leyendo ${where}${page ? ` (página ${page})` : ''}.`,
   },
@@ -60,15 +60,17 @@ export function createWhoCard({ parent, words, onPick, onMore, onOpen, onAsk, on
 
   const section = (label, text) => { const box = make('div', 'reader-who-part'); box.append(make('h4', '', label)); if (text) box.append(make('p', '', text)); return box; };
   const waiting = text => { const line = make('p', 'reader-who-wait', text); line.setAttribute('role', 'status'); return line; };
+  // (The dot alone, after the words written so far.)
+  const writingOn = () => { const line = make('p', 'reader-who-writing'); line.setAttribute('aria-hidden', 'true'); return line; };
   const failure = (message, part) => { const box = make('div', 'reader-who-failed'); box.append(make('p', '', message), press('reader-who-button', words().retry, () => onRetry?.(part))); return box; };
   function foot() { const box = make('div', 'reader-who-foot'), ask = press('reader-who-button', words().ask, () => onAsk?.()); ask.id = 'reader-who-ask'; box.append(ask); return box; }
   function storyRow(story, under) {
     const row = make('div', 'reader-who-story'), text = make('div');
-    text.append(make('p', 'reader-who-story-title', `${story.title}${story.year ? ` (${story.year})` : ''}`));
+    text.append(make('p', 'reader-who-story-title', storyTitle(story)));
     if (under) text.append(make('p', 'reader-who-story-note', under));
     row.append(text);
     if (story.comicId) { const open = press('reader-who-button reader-who-open', words().open, () => onOpen?.(story.comicId)); open.dataset.whoOpen = story.comicId; open.setAttribute('aria-label', `${words().open}: ${story.title}`); row.append(open); }
-    else if (!story.unknown) row.append(make('span', 'reader-who-absent', words().notInLibrary));
+    else if (story.absent) row.append(make('span', 'reader-who-absent', words().notInLibrary));
     return row;
   }
   return {
@@ -84,12 +86,10 @@ export function createWhoCard({ parent, words, onPick, onMore, onOpen, onAsk, on
       const wasOpen = !root.hidden; root.hidden = false; root.scrollTop = 0;
       if (!wasOpen) root.focus({ preventScroll: true });
     },
-    /** What it is doing now ('searching', 'library'), in the part still being looked up. */
-    status(kind, part = 'card') {
-      const line = (part === 'more' ? rest : body)?.querySelector('.reader-who-wait'), w = words();
-      if (line) line.textContent = kind === 'library' ? w.library : w.checking;
-    },
-    show(card, { speaker = '' } = {}) {
+    /** Looking it up on the web, in the part still being waited for. */
+    checking(part = 'card') { const line = (part === 'more' ? rest : body)?.querySelector('.reader-who-wait'); if (line) line.textContent = words().checking; },
+    /** The card; `writing`: only what the AI has written of it so far. */
+    show(card, { speaker = '', writing = false } = {}) {
       const w = words(); title.textContent = card.name; root.setAttribute('aria-label', `${w.title} ${card.name}`); body.replaceChildren();
       if (card.role) body.append(make('p', 'reader-who-role', card.role));
       body.append(make('p', 'reader-who-text', card.who));
@@ -97,12 +97,13 @@ export function createWhoCard({ parent, words, onPick, onMore, onOpen, onAsk, on
       if (card.sofar) body.append(section(w.sofar, card.sofar));
       const relations = relationsFor(card, speaker);
       if (relations.length) { const box = section(w.relation); for (const item of relations) { const line = make('p'); line.append(make('b', '', `${item.with}: `), document.createTextNode(item.text)); box.append(line); } body.append(box); }
+      if (writing) { body.append(writingOn()); return; }
       const more = press('reader-who-more', w.more, () => onMore?.()); more.id = 'reader-who-more'; more.setAttribute('aria-expanded', 'false');
       rest = make('div', 'reader-who-rest');
       body.append(more, rest, foot());
     },
     moreLoading() { const w = words(), button = body.querySelector('#reader-who-more'); if (!rest) return; if (button) { button.setAttribute('aria-expanded', 'true'); button.disabled = true; } rest.replaceChildren(waiting(w.moreLoading)); },
-    showMore(more) {
+    showMore(more, { writing = false } = {}) {
       const w = words(); if (!rest) return;
       const button = body.querySelector('#reader-who-more'); if (button) { button.setAttribute('aria-expanded', 'true'); button.disabled = true; }
       rest.replaceChildren();
@@ -114,6 +115,7 @@ export function createWhoCard({ parent, words, onPick, onMore, onOpen, onAsk, on
         more.sources.forEach((source, index) => { const link = make('a', '', source.title); link.href = source.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; if (index) line.append(' · '); line.append(link); });
         rest.append(line);
       }
+      if (writing) rest.append(writingOn());
     },
     fail(message, part = 'card') {
       if (part === 'more') { const button = body.querySelector('#reader-who-more'); if (button) button.disabled = false; rest?.replaceChildren(failure(message, 'more')); }

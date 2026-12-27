@@ -5,12 +5,12 @@
 // cards, the other stories, and the time and cost of each request. The cards
 // are read by a person afterwards; only the plain giveaways are checked here.
 //
-//   ANTHROPIC_API_KEY=... node bench/who.mjs [--only moira,gwen] [--more gwen] [--budget 1] [--language pt-BR]
+//   ANTHROPIC_API_KEY=... node bench/who.mjs [--only moira,gwen] [--more gwen] [--budget 1] [--effort medium] [--language pt-BR]
 //
 // The key is read from the environment only; it is never printed or saved.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { askAssistant, askWithImages, buildLibraryIndex, ASSISTANT_MODEL } from '../src/assistant.js';
-import { requestNames, namesAt, requestCard, requestMore, comicLine } from '../src/who-is.js';
+import { requestNames, namesAt, requestCard, requestMore, comicLine, placeStories } from '../src/who-is.js';
 import { costOf } from './prices.mjs';
 
 const here = new URL('.', import.meta.url).pathname;
@@ -99,10 +99,10 @@ function recorder() {
   } };
 }
 async function timed(job) {
-  const log = recorder(), started = Date.now(); let result = null, error = null, statusAt = null;
-  try { result = await job(log, () => { statusAt ??= Date.now() - started; }); } catch (e) { error = { message: String(e?.message || e).slice(0, 300), type: e?.type, status: e?.status }; }
+  const log = recorder(), started = Date.now(); let result = null, error = null, statusAt = null, firstAt = null;
+  try { result = await job(log, () => { statusAt ??= Date.now() - started; }, () => { firstAt ??= Date.now() - started; }); } catch (e) { error = { message: String(e?.message || e).slice(0, 300), type: e?.type, status: e?.status }; }
   const seconds = Math.round((Date.now() - started) / 100) / 10; await Promise.all(log.reading);
-  return { result, error, seconds, searchingAt: statusAt, cost: costOf(log.requests.map(r => r.usage), ASSISTANT_MODEL), requests: log.requests.map(({ started: _, ...rest }) => rest) };
+  return { result, error, seconds, searchingAt: statusAt, firstAt, cost: costOf(log.requests.map(r => r.usage), ASSISTANT_MODEL), requests: log.requests.map(({ started: _, ...rest }) => rest) };
 }
 
 const out = []; let spent = 0;
@@ -113,16 +113,19 @@ for (const test of CASES.filter(c => only.includes(c.id))) {
   const found = names.result ? namesAt(names.result, test.lines, test.touched) : [];
   const name = found.find(item => item.name.toLowerCase().includes(test.name.toLowerCase())) || { name: test.name, who: test.name, kind: 'character' };
   const context = { comic: test.comic, page: test.page, pageCount: test.pageCount, folder: test.comic.metadata.folder, lines: test.lines, touched: test.touched };
-  const card = await timed((log, searching) => requestCard({ key, name, context, language, onStatus: searching, ask: params => askAssistant({ ...params, fetchImpl: log.fetch }) }));
+  // (--effort medium: to compare how much it thinks.)
+  const asking = log => params => askAssistant({ ...params, limits: { ...params.limits, ...(args.effort ? { effort: args.effort } : {}) }, fetchImpl: log.fetch });
+  const card = await timed((log, onStatus, onPart) => requestCard({ key, name, context, language, onStatus, onPart, ask: asking(log) }));
   spent += card.cost.total;
   let more = null;
   if (card.result && withMore.includes(test.id)) {
-    more = await timed((log, searching) => requestMore({ key, name, card: card.result, context, index, language, onStatus: searching, ask: params => askAssistant({ ...params, fetchImpl: log.fetch }) }));
+    more = await timed((log, onStatus, onPart) => requestMore({ key, name, card: card.result, context, language, onStatus, onPart, ask: asking(log) }));
+    if (more.result) more.result = placeStories(more.result, index, test.comic.id);
     spent += more.cost.total;
   }
   const said = [card.result, more?.result].filter(Boolean).map(value => JSON.stringify(value)).join('\n'), giveaway = test.giveaway && said.match(test.giveaway)?.[0];
   out.push({ id: test.id, comic: test.comic.metadata.title, asked: test.name, found, picked: name, names, card, more, giveaway: giveaway || null });
-  console.log(`${test.id}: names ${names.error ? 'ERROR' : found.map(f => `${f.name}=${f.who}`).join(', ')} (${names.seconds}s) · card ${card.error ? 'ERROR ' + card.error.message : 'ok'} ${card.seconds}s US$ ${card.cost.total.toFixed(4)}${more ? ` · more ${more.error ? 'ERROR ' + more.error.message : 'ok'} ${more.seconds}s US$ ${more.cost.total.toFixed(4)}` : ''}${giveaway ? ` · POSSIBLE GIVEAWAY: ${giveaway}` : ''} (total US$ ${spent.toFixed(3)})`);
+  console.log(`${test.id}: names ${names.error ? 'ERROR' : found.map(f => `${f.name}=${f.who}`).join(', ')} (${names.seconds}s) · card ${card.error ? 'ERROR ' + card.error.message : 'ok'} first ${card.firstAt} ms, all ${card.seconds}s, ${card.cost.searches} search, US$ ${card.cost.total.toFixed(4)}${more ? ` · more ${more.error ? 'ERROR ' + more.error.message : 'ok'} first ${more.firstAt} ms, all ${more.seconds}s, ${more.cost.searches} search, US$ ${more.cost.total.toFixed(4)}` : ''}${giveaway ? ` · POSSIBLE GIVEAWAY: ${giveaway}` : ''} (total US$ ${spent.toFixed(3)})`);
 }
 mkdirSync(here + 'results', { recursive: true });
 writeFileSync(here + 'results/who.json', JSON.stringify({ model: ASSISTANT_MODEL, language, version: readFileSync(new URL('../src/index.html', import.meta.url), 'utf8').match(/IPAD · ([0-9.]+)/)?.[1] || '', totalCost: Math.round(spent * 10000) / 10000, cases: out }, null, 1));

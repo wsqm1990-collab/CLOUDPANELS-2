@@ -32,12 +32,12 @@ const CARDS = {
   'Dr. Watson': { name: 'Dr. John Watson', role: 'Amigo de Sherlock Holmes', who: 'Médico e melhor amigo de Sherlock.', relations: [] },
   Moran: { name: 'Sebastian Moran', role: 'Capanga de Moriarty', who: 'Coronel e o melhor atirador de Londres.', relations: [] },
 };
-const MORE = { before: { title: 'The Final Problem', year: '1893', note: 'Luta com Sherlock nas cataratas.', ref: 'c2' },
-  stories: [{ title: 'The Greek Interpreter', year: '1893', when: 'before', note: 'Só é citado.' }, { title: 'The Valley of Fear', year: '1915', when: 'after', note: 'NÃO PODE APARECER' }],
-  first: { title: 'The Final Problem', date: 'dezembro de 1893', ref: 'c2' }, sources: [{ title: 'Wikipedia', url: 'https://en.wikipedia.org/wiki/Professor_Moriarty' }] };
+const MORE = { before: { title: 'The Final Problem', series: 'The Final Problem', year: '1893', note: 'Luta com Sherlock nas cataratas.' },
+  stories: [{ title: 'The Greek Interpreter', series: 'The Greek Interpreter', year: '1893', when: 'before', note: 'Só é citado.' }, { title: 'The Valley of Fear', series: 'The Valley of Fear', year: '1915', when: 'after', note: 'NÃO PODE APARECER' }],
+  first: { title: 'The Final Problem', series: 'The Final Problem', year: '1893', date: 'dezembro de 1893' }, sources: [{ title: 'Wikipedia', url: 'https://en.wikipedia.org/wiki/Professor_Moriarty' }] };
 const events = (...blocks) => {
   const out = [{ type: 'message_start', message: { content: [] } }];
-  blocks.forEach((block, index) => out.push({ type: 'content_block_start', index, content_block: { type: 'tool_use', id: `toolu_${index}`, name: block.tool, input: {} } }, { type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: JSON.stringify(block.input) } }, { type: 'content_block_stop', index }));
+  blocks.forEach((block, index) => out.push({ type: 'content_block_start', index, content_block: { type: 'tool_use', id: `toolu_${index}`, name: block.tool, input: {} } }, ...JSON.stringify(block.input).match(/.{1,16}/gs).map(partial_json => ({ type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json } })), { type: 'content_block_stop', index }));
   out.push({ type: 'message_delta', delta: { stop_reason: 'tool_use' } }, { type: 'message_stop' });
   return out.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join('');
 };
@@ -54,9 +54,17 @@ const library = { version: 1, progress: {}, retired: {}, favorites: [], readLate
     const context = await browser.newContext({ viewport: { width: 375, height: 740 }, hasTouch: true, isMobile: true });
     await context.addInitScript(seed => {
       if (!sessionStorage.getItem('seeded')) { localStorage.setItem('cloudpanels.library.v1', JSON.stringify(seed)); localStorage.setItem('cloudpanels-ai-key', 'sk-ant-test-not-a-real-key'); sessionStorage.setItem('seeded', '1'); }
+      // With window.live set, the AI's words come little by little, as they really do.
+      const real = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const response = await real(input, init);
+        if (!window.live || !String(input?.url || input).includes('api.anthropic.com') || !/event-stream/.test(response.headers.get('content-type') || '')) return response;
+        const pieces = (await response.text()).split('\n\n').filter(Boolean);
+        return new Response(new ReadableStream({ async start(out) { for (const piece of pieces) { out.enqueue(new TextEncoder().encode(piece + '\n\n')); await new Promise(resolve => setTimeout(resolve, window.live)); } out.close(); } }), { status: response.status, headers: response.headers });
+      };
     }, library);
     await context.route('**/samples/reader-demo.cbz', route => route.fulfill({ status: 200, contentType: 'application/octet-stream', body: book }));
-    const asked = { page: [], names: [], card: [], more: [] }; let busy = 0, holdCards = null, searched = false;
+    const asked = { page: [], names: [], card: [], more: [] }; let busy = 0, holdCards = null;
     const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, OPTIONS' };
     await context.route('https://api.anthropic.com/**', async route => {
       if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
@@ -73,7 +81,6 @@ const library = { version: 1, progress: {}, retired: {}, favorites: [], readLate
       }
       if (tools.includes('show_more')) {
         asked.more.push({ system, told, tools });
-        if (!searched) { searched = true; return flow(events({ tool: 'search_library', input: { query: 'The Final Problem' } })); }
         return flow(events({ tool: 'show_more', input: MORE }));
       }
       if (/You find the names/.test(system)) { asked.names.push(told); return json(NAMES); }
@@ -125,14 +132,18 @@ const library = { version: 1, progress: {}, retired: {}, favorites: [], readLate
     await page.click('#reader-who-more'); await waitCard('Sources:');
     shown = await cardText();
     check(/Before this one \| The Final Problem \(1893\) \| Luta com Sherlock nas cataratas\. \| Open/.test(shown), 'the story before this one, in the library: Open', shown.slice(-420));
-    check(/The Greek Interpreter \(1893\) \| Só é citado\. \| Not in your library/.test(shown) && /The Valley of Fear \(1915\) \| After this one \| Not in your library/.test(shown) && !/NÃO PODE APARECER/.test(shown), 'others: what comes after only by its title', shown.slice(-420));
-    check(/First appearance \| The Final Problem \| dezembro de 1893 \| Open/.test(shown) && /Sources: Wikipedia/.test(shown), 'the first appearance and the sources');
-    check(asked.more.length === 2 && asked.more[0].tools.includes('search_library') && /\[\[c2\]\] The Final Problem/.test(asked.more[1].told), 'the library was looked in', asked.more.length);
+    check(/The Greek Interpreter \(1893\) \| Só é citado\. \| Not found in your library/.test(shown) && /The Valley of Fear \(1915\) \| After this one \| Not found in your library/.test(shown) && !/NÃO PODE APARECER/.test(shown), 'others: what comes after only by its title', shown.slice(-420));
+    check(/First appearance \| The Final Problem \(1893\) \| dezembro de 1893 \| Open/.test(shown) && /Sources: Wikipedia/.test(shown), 'the first appearance and the sources');
+    check(asked.more.length === 1 && asked.more[0].tools.join() === 'show_more,web_search' && !/\[\[c2\]\]/.test(asked.more[0].told), 'the library is looked in here, not by the AI', asked.more[0]?.tools);
     const scrolls = await page.evaluate(() => { const node = document.querySelector('#reader-who'); node.scrollTop = 9999; const head = document.querySelector('.reader-who-head').getBoundingClientRect(), box = node.getBoundingClientRect(); return node.scrollTop > 0 && Math.abs(head.top - box.top) < 3; });
     check(scrolls && await fits('#reader-who'), 'a long card scrolls, its name and × always in sight');
 
     // 4. Another name of the balloon; then a touch on the page puts it away without turning it.
-    await page.click('.reader-who-tabs button:nth-child(2)'); await waitCard('Irmão mais velho');
+    await page.evaluate(() => { window.live = 60; });
+    await page.click('.reader-who-tabs button:nth-child(2)'); await waitCard('Irmão mais');
+    const writing = await page.evaluate(() => ({ text: document.querySelector('#reader-who .reader-who-text')?.textContent || '', dot: Boolean(document.querySelector('#reader-who .reader-who-writing')), more: Boolean(document.querySelector('#reader-who-more, #reader-who-ask')) }));
+    check(writing.text.length < CARDS.Mycroft.who.length && writing.dot && !writing.more, 'the card shows while it is being written, its buttons only at the end', JSON.stringify(writing));
+    await waitCard('More'); await page.evaluate(() => { window.live = 0; });
     shown = await cardText();
     check(/Mycroft Holmes/.test(shown) && !/Origin|The story so far|Relation/.test(shown) && asked.card.length === 2, 'another name from the same card (parts it has nothing for are left out)', shown);
     const stage = await page.locator('#reader-stage').boundingBox();
@@ -141,12 +152,12 @@ const library = { version: 1, progress: {}, retired: {}, favorites: [], readLate
 
     // 5. Kept on the device: again at once, also after the app opens again.
     await hold(780, 220); await waitNames(); await page.click('#reader-translation [data-who="Moriarty"]'); await waitCard('cataratas'); await page.click('#reader-who-more'); await waitCard('Sources:');
-    check(asked.card.length === 2 && asked.more.length === 2 && asked.names.length === 1 && asked.page.length === 1, 'the same name again: nothing asked', JSON.stringify([asked.page.length, asked.names.length, asked.card.length, asked.more.length]));
+    check(asked.card.length === 2 && asked.more.length === 1 && asked.names.length === 1 && asked.page.length === 1, 'the same name again: nothing asked', JSON.stringify([asked.page.length, asked.names.length, asked.card.length, asked.more.length]));
     await page.keyboard.press('Escape'); await page.waitForTimeout(200);
     check(await cardText() === '' && await page.evaluate(() => document.querySelector('#reader').open), 'Escape closes only the card');
     await start(); await openComic('The Return 01');
     await hold(780, 220); await waitNames(); await page.click('#reader-translation [data-who="Moriarty"]'); await waitCard('cataratas'); await page.click('#reader-who-more'); await waitCard('Sources:');
-    check(asked.card.length === 2 && asked.more.length === 2 && asked.names.length === 1 && asked.page.length === 1, 'nor after the app opens again', JSON.stringify([asked.page.length, asked.names.length, asked.card.length, asked.more.length]));
+    check(asked.card.length === 2 && asked.more.length === 1 && asked.names.length === 1 && asked.page.length === 1, 'nor after the app opens again', JSON.stringify([asked.page.length, asked.names.length, asked.card.length, asked.more.length]));
 
     // 6. Open: that comic, right there.
     await page.click('#reader-who [data-who-open="demo:before"]');

@@ -21,7 +21,7 @@ import { createBackgroundListening, backgroundListeningSupported } from './backg
 import { noteAloud, listeningBeat } from './aloud-log.js';
 import { createLockScreen } from './lock-screen.js';
 import { assistantStore, friendlyError } from './assistant.js';
-import { WHO_VERSION, cardAsChat, comicLine, namesAt, requestCard, requestMore, requestNames, whoKey } from './who-is.js';
+import { WHO_VERSION, cardAsChat, comicLine, namesAt, placeStories, requestCard, requestMore, requestNames, whoKey } from './who-is.js';
 import { WHO_WORDS, createWhoCard } from './who-card.js';
 import { rubberBand, inverseRubberBand, releaseVelocity, lockAxis, decidePageTurn, turnDuration, stepScroll, neighbourGeometry, entryEdge, stripDrag, sideDragAction, sideStep } from './reader-gestures.js';
 
@@ -2736,14 +2736,17 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
     }
   }
   function closeWho() { whoState.token++; whoState.card = whoState.more = null; whoState.showing = ''; if (whoCard.close() && dialog.open) stage.focus({ preventScroll: true }); }
-  // One look-up of each part of a name's card at a time; what came is kept on this device.
-  function whoPart(key, part, request) {
+  // One look-up of each part of a name's card at a time, shown while it is written (`draw`); what came is kept on this device.
+  function whoPart(key, part, request, draw) {
     const id = `${part}|${key}`; whoState.showing = id;
     if (whoState.jobs.has(id)) return whoState.jobs.get(id);
     const job = (async () => {
       const kept = key ? await whoDisk.get(key).catch(() => null) : null;
       if (kept?.[part]) return kept[part];
-      const found = await whoAsk(signal => request(signal, kind => { if (whoState.showing === id && whoCard.isOpen) whoCard.status(kind, part); }));
+      let latest = null, frame = 0, done = false;
+      const seen = () => whoState.showing === id && whoCard.isOpen && !done;
+      const found = await whoAsk(signal => request({ signal, onStatus: () => { if (seen()) whoCard.checking(part); },
+        onPart: written => { latest = written; frame ||= requestAnimationFrame(() => { frame = 0; if (seen()) draw(latest); }); } })).finally(() => { done = true; });
       if (key) { const now = await whoDisk.get(key).catch(() => null); void whoDisk.put(key, { ...(now || {}), v: WHO_VERSION, [part]: found }).catch(() => {}); }
       return found;
     })();
@@ -2762,7 +2765,7 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
     const mine = ++whoState.token; whoState.active = index; whoState.card = whoState.more = null;
     whoCard.open(whoState.names, index);
     const about = whoAbout(), speaker = about.context.lines[about.context.touched[0]]?.speaker || '';
-    whoPart(about.key, 'card', (signal, onStatus) => requestCard({ ...about, key: assistantStore.key, signal, onStatus })).then(card => {
+    whoPart(about.key, 'card', live => requestCard({ ...about, ...live, key: assistantStore.key }), card => whoCard.show(card, { speaker, writing: true })).then(card => {
       if (mine !== whoState.token) return;
       whoState.card = card; whoCard.show(card, { speaker });
     }, error => { whoTrouble('card', error); if (mine === whoState.token) whoCard.fail(whoFailed(error)); });
@@ -2770,14 +2773,12 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
   async function showWhoMore() {
     const mine = whoState.token, card = whoState.card; if (!card) return;
     const about = whoAbout(); whoCard.moreLoading();
+    // The stories he has open from here: found in the library each time, as it is now.
+    let index = null; const placed = more => { try { index ||= whoIndex?.() || null; return index ? placeStories(more, index, about.context.comic.id) : more; } catch { return more; } };
     try {
-      const found = await whoPart(about.key, 'more', async (signal, onStatus) => { const index = whoIndex?.() || null; return { ...await requestMore({ ...about, card, index, key: assistantStore.key, signal, onStatus }), library: index?.entries.length || 0 }; });
+      const found = await whoPart(about.key, 'more', live => requestMore({ ...about, ...live, card, key: assistantStore.key }), more => whoCard.showMore(placed(more), { writing: true }));
       if (mine !== whoState.token) return;
-      // The library may have changed since it was asked: only comics still in it open, and what was not in it then is not called missing now.
-      const has = id => Boolean(id) && store.state.comics.some(item => item.id === id), same = found.library === store.state.comics.length;
-      const checked = story => { if (!story) return story; const { comicId, ...rest } = story; return has(comicId) ? story : { ...rest, unknown: !same || Boolean(comicId) }; };
-      const more = { ...found, before: checked(found.before), first: checked(found.first), stories: found.stories.map(checked) };
-      whoState.more = more; whoCard.showMore(more);
+      whoState.more = found; whoCard.showMore(placed(found));
     } catch (error) { whoTrouble('more', error); if (mine === whoState.token) whoCard.fail(whoFailed(error), 'more'); }
   }
   function askMoreAbout() {
