@@ -189,23 +189,19 @@ ${SURE}
 ${howToWrite(language)}`;
 }
 
-// (Written straight to the screen: their words come as the AI writes them. First of
-// all a line for itself, never shown: what may be told here and what may not.)
-const NOTES = 'Rascunho só seu, que o leitor nunca vê, em até 40 palavras: ';
+// (Written straight to the screen: their words come as the AI writes them.)
 const START = {
-  notes: { type: 'string', description: `${NOTES}o que do que você sabe ou leu dele vem depois desta história, ou é segredo nela, e por isso não pode entrar nem como pista.` },
   name: { type: 'string', description: 'O nome mais conhecido (nome verdadeiro ou codinome entre parênteses).' },
   role: { type: 'string', description: 'O que ele é e de onde, em poucas palavras.' },
   who: { type: 'string', description: 'Resumo de quem ele é. Até 420 caracteres.' },
   origin: { type: 'string', description: 'A história de origem. Até 360 caracteres. Vazio se estreia nesta história.' },
 }, PAST = {
-  notes: { type: 'string', description: `${NOTES}o que o balão diz dele; que histórias anteriores a esta edição explicam isso; o que fica de fora por vir depois ou por ser segredo.` },
   before: { type: 'boolean', description: 'true se ele já apareceu em histórias anteriores a esta edição (mesmo da mesma saga); false se estreia agora.' },
   sofar: { type: 'string', description: 'O que aconteceu nas histórias anteriores e fez ele importar nesta, com o nome de cada uma. Até 620 caracteres. Nada desta história nem do que vem depois.' },
   relations: { type: 'array', description: 'O que já viveu com quem está nesta página, nas histórias anteriores (até 3).', items: { type: 'object', properties: { with: { type: 'string' }, text: { type: 'string', description: 'Uma frase curta.' } }, required: ['with', 'text'] } },
 };
 const written = (name, properties, required) => ({ name, description: 'Mostra ao leitor. Chame uma vez só, com tudo.', eager_input_streaming: true, input_schema: { type: 'object', properties, required } });
-const START_TOOL = written('show_who', START, ['notes', 'name', 'who']), PAST_TOOL = written('show_past', PAST, ['notes', 'before', 'sofar', 'relations']), CARD_TOOL = written('show_card', { ...START, ...PAST, notes: START.notes }, ['notes', 'name', 'who', 'before']);
+const START_TOOL = written('show_who', START, ['name', 'who']), PAST_TOOL = written('show_past', PAST, ['before', 'sofar', 'relations']), CARD_TOOL = written('show_card', { ...START, ...PAST }, ['name', 'who', 'before']);
 
 /**
  * An issue number is only shown when what was read has it ("#121", "issue 121"):
