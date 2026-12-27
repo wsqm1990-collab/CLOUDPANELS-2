@@ -1,1 +1,1 @@
-{"mode": "browser", "script": "test/e2e/wikipedia.real.cjs"}
+{"mode": "script", "script": "bench/who.mjs", "args": ["--only", "winter,gwen,guardians,genosha", "--budget", "0.2"], "data": "results/who.json"}

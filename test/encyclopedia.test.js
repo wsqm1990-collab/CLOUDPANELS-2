@@ -45,6 +45,11 @@ test('someone in a list: only their part of it', () => {
   const list = ['A list.', '== Straw Hats ==', '=== Luffy ===', 'He wants to be king.', '== Emperors ==', '=== Shanks ===', 'He gave Luffy the hat.', 'He lost an arm.', '=== Kaido ===', 'A beast.'].join('\n');
   assert.equal(stretches({ title: 'List of One Piece characters', text: list }, { about: ['Luffy'], name: 'Shanks' }), '== Shanks ==\nHe gave Luffy the hat.\nHe lost an arm.');
   assert.equal(stretches({ title: 'List of One Piece characters', section: 'Kaido', text: list }, { name: 'Kaidou' }), '== Kaido ==\nA beast.');
+  // Not in a part of its own: only what is about it, never someone else's part.
+  const marvel = 'Characters.\n== Taegukgi ==\nTaegukgi met Threnody once.\n== Threnody ==\n== Tag ==\nTag is a mutant.';
+  assert.equal(stretches({ title: 'List of Marvel Comics characters: T', text: marvel }, { name: 'Threnody' }), ''); assert.equal(stretches({ title: 'List of X', text: 'People.\nThrenody feeds on death.\nTag runs.' }, { name: 'Threnody' }), 'Threnody feeds on death.');
+  assert.equal(stretches({ title: 'House of X', text: 'A series.\nIt sold well.\nKrakoa is a living island.\nMutants live there.\nCritics liked it.' }, { name: 'Krakoa' }), 'Krakoa is a living island.\nMutants live there.');
+  assert.match(stretches({ title: 'Bucky Barnes', text: 'A sidekick.\nHe fell.' }, { name: 'Winter Soldier' }), /A sidekick/, 'someone by another name: the article as it is');
 });
 
 test('what someone else’s article says of the name: only those paragraphs, up to the comic’s year', () => {

@@ -211,6 +211,8 @@ test('a secret identity: more thought from the start, and no article to follow',
   const sent = [], fetchImpl = async (url, init) => { const body = JSON.parse(init.body), tool = body.tools[0].name; sent.push(body); return stream({ tool, input: tool === 'show_who' ? { name: 'X', who: 'Y' } : { sofar: '', relations: [] } }); };
   const card = await requestCard({ key: 'k', name: { name: 'Winter Soldier', who: 'Winter Soldier', secret: true }, context: { comic, lines, touched: [0] }, wiki: WIKI, ask: request => askAssistant({ ...request, fetchImpl }) });
   assert.deepEqual(sent.map(body => body.output_config.effort), ['medium', 'medium']); assert.equal(card.source, undefined); assert.equal(card.sofar, '');
+  const more = await requestMore({ key: 'k', name: { name: 'Winter Soldier', secret: true }, card, context: { comic, lines, touched: [0] }, ask: answering(() => stream({ tool: 'show_more', input: { stories: [{ title: 'Captain America #1', when: 'before' }], sources: [{ url: 'https://en.wikipedia.org/wiki/The_Other_Name' }] } })).ask });
+  assert.deepEqual([more.stories.length, more.sources], [1, []]);
 });
 test('an issue number is only shown when what was read has it', () => {
   const read = 'She first appeared in Uncanny X-Men #96 (1975). See issues 141 and 142, and Avengers #1–12.';

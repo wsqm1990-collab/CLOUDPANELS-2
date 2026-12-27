@@ -27,6 +27,7 @@ export async function readArticle(title, { language = 'en', signal, fetchImpl = 
 // "Professor X (Charles Xavier)" -> both names; "Moira MacTaggert" -> one.
 const namesIn = value => String(value ?? '').split(/[()/,]| aka /i).map(fold).filter(name => name.length > 2);
 
+const isList = title => /^(?:list of|lista d|liste d)/i.test(title);
 const plainTitle = title => fold(String(title).replace(/\s*\([^)]*\)\s*$/, ''));
 const wordsIn = (part, whole) => { const all = new Set(whole.split(' ')); return part.split(' ').every(word => all.has(word)); };
 
@@ -40,7 +41,7 @@ export async function findArticle(name, hint = '', { language = 'en', signal, fe
   const same = title => names.includes(plainTitle(title)), close = title => !title.includes(':') && names.some(one => wordsIn(plainTitle(title), one) || wordsIn(one, plainTitle(title)));
   const first = title => names.some(one => one.split(' ')[0] === plainTitle(title).split(' ')[0]);
   const own = [...titles.filter(same), ...titles.filter(title => !same(title) && close(title) && first(title)), ...titles.filter(title => !same(title) && close(title) && !first(title))].slice(0, 2);
-  const lists = titles.filter(title => /^(?:list of|lista d|liste d)/i.test(title) && /character|personage|personnage|figur/i.test(title)).slice(0, 1);
+  const lists = titles.filter(title => isList(title) && /character|personage|personnage|figur/i.test(title)).slice(0, 1);
   for (const title of [...own, ...lists]) {
     const article = await readArticle(title, { language, signal, fetchImpl });
     if (article && (own.includes(title) || names.some(one => ` ${fold(article.text)} `.includes(` ${one} `)))) return article;
@@ -114,6 +115,12 @@ function sort(article, { about = [], name = '', series = '', year = 0 }) {
   // One section of a list ("List of One Piece characters" -> "Shanks").
   const sections = list.filter(item => item.path.some(heading => own.has(heading)));
   if (sections.length && (article.section || !own.has(plainTitle(article.title)))) list = sections;
+  else if (!article.section && name) {
+    // An article about something else: only what speaks of the name. (In a list of characters, only what is about it: never someone else's part.)
+    const names = namesIn(name), says = item => names.some(one => ` ${fold(item.text)} `.includes(` ${one} `));
+    if (isList(article.title)) list = list.filter(item => names.some(one => `${fold(item.text)} `.startsWith(`${one} `)));
+    else if (!names.some(one => wordsIn(plainTitle(article.title), one) || wordsIn(one, plainTitle(article.title)))) { const about = list.filter((item, at) => says(item) || (at && says(list[at - 1]))); if (about.length) list = about; }
+  }
   // (Paragraphs, or whole parts such as "2010s", only about years after the comic.)
   const yearsOf = item => [...item.path.flatMap(heading => (heading.match(/\b(?:19|20)\d0s\b/g) || []).map(decade => parseInt(decade, 10))), ...(item.text.match(/\b(?:19|20)\d\d\b/g) || []).map(Number)];
   const words = [...new Set([...about, series].flatMap(namesIn))].filter(word => !own.has(word)), theirs = fold(series);

@@ -415,7 +415,9 @@ const partOfMore = input => (input ? cleanMore({ ...input, stories: (Array.isArr
 export function requestMore({ key, name, card, context, wiki = null, language = 'en', web = true, signal, onStatus, onPart, ask = askAssistant }) {
   if (!key) return Promise.reject(Object.assign(new Error('No AI key.'), { type: 'no_key' }));
   const told = [`Ficha que ele já leu: ${card.name}${card.role ? ` — ${card.role}` : ''}. ${card.who}`, card.sofar ? `Até aqui: ${card.sofar}` : ''].filter(Boolean).join('\n');
-  return withTool(MORE_TOOL, cleanMore, { ask, key, web, signal, onPart, takePart: partOfMore, tools: {}, system: morePrompt(language), limits: { searches: 2, pages: 0, answerTokens: 5000, rounds: 5, effort: 'low' },
+  // (The pages looked at may name what the comic keeps secret.)
+  const quiet = input => { const more = cleanMore(input); return more && name.secret ? { ...more, sources: [] } : more; };
+  return withTool(MORE_TOOL, quiet, { ask, key, web, signal, onPart, takePart: partOfMore, tools: {}, system: morePrompt(language), limits: { searches: 2, pages: 0, answerTokens: 5000, rounds: 5, effort: 'low' },
     messages: [{ role: 'user', text: `${cardRequest(name, context)}\n\n${told}${quoted('Artigo da Wikipédia sobre ele (em inglês, só trechos):', wiki?.start)}\n\nMande as outras histórias dele.` }], onText: (value, info) => { if (info?.searching) onStatus?.('searching'); } });
 }
 

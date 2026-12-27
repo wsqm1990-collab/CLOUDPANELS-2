@@ -155,6 +155,18 @@ const library = { version: 1, progress: {}, retired: {}, favorites: [], readLate
     const scrolls = await page.evaluate(() => { const node = document.querySelector('#reader-who'); node.scrollTop = 9999; const head = document.querySelector('.reader-who-head').getBoundingClientRect(), box = node.getBoundingClientRect(); return node.scrollTop > 0 && Math.abs(head.top - box.top) < 3; });
     check(scrolls && await fits('#reader-who'), 'a long card scrolls, its name and × always in sight');
 
+    // Moved with a finger: only the card scrolls, up to its end and beyond; the page behind stays.
+    await page.evaluate(() => { document.querySelector('#reader-who').scrollTop = 0; });
+    const touch = await context.newCDPSession(page), card = await page.locator('#reader-who').boundingBox(), x = card.x + card.width / 2;
+    const finger = async (from, to) => {
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: from }] });
+      for (let step = 1; step <= 12; step++) { await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: from + (to - from) * step / 12 }] }); await page.waitForTimeout(16); }
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await page.waitForTimeout(500); return page.evaluate(() => Math.round(document.querySelector('#reader-who').scrollTop));
+    };
+    const low = card.y + card.height - 60, high = card.y + 90, once = await finger(low, high); let end = once; for (let again = 0; again < 5; again++) end = await finger(low, high);
+    let back = end; for (let again = 0; again < 6; again++) back = await finger(high, low);
+    check(once > 150 && end >= once && back < 5 && await cardText() !== '' && await pageNumber() === '1', 'a finger scrolls the card, never the page behind it', JSON.stringify([once, end, back, await pageNumber()]));
+
     // 4. Another name of the balloon; then a touch on the page puts it away without turning it.
     await page.evaluate(() => { window.live = 60; });
     await page.click('.reader-who-tabs button:nth-child(2)'); await waitCard('Irmão mais');
