@@ -83,7 +83,7 @@ export function createWhoCard({ parent, words, onPick, onMore, onOpen, onAsk, on
       tabs.replaceChildren(); tabs.hidden = names.length < 2;
       if (names.length > 1) names.forEach((item, index) => { const tab = press('reader-who-chip', item.speaking ? `${item.name} · ${w.speaking}` : item.name, () => onPick?.(index)); tab.setAttribute('aria-pressed', String(index === active)); tabs.append(tab); });
       title.textContent = name.name; shut.setAttribute('aria-label', w.close); root.setAttribute('aria-label', `${w.title} ${name.name}`);
-      body.replaceChildren(waiting(w.loading(name.name))); rest = null;
+      body.replaceChildren(waiting(w.loading(name.name))); rest = null; root.classList.remove('is-writing');
       const wasOpen = !root.hidden; root.hidden = false; root.scrollTop = 0;
       if (!wasOpen) root.focus({ preventScroll: true });
     },
@@ -92,6 +92,8 @@ export function createWhoCard({ parent, words, onPick, onMore, onOpen, onAsk, on
     /** The card; `writing`: only what the AI has written of it so far. */
     show(card, { speaker = '', writing = false } = {}) {
       const w = words(); title.textContent = card.name; root.setAttribute('aria-label', `${w.title} ${card.name}`); body.replaceChildren();
+      // (At its full height from the first word: what is already being read stays where it is.)
+      root.classList.toggle('is-writing', writing);
       if (card.role) body.append(make('p', 'reader-who-role', card.role));
       body.append(make('p', 'reader-who-text', card.who));
       if (card.origin) body.append(section(w.origin, card.origin));
@@ -124,7 +126,7 @@ export function createWhoCard({ parent, words, onPick, onMore, onOpen, onAsk, on
     },
     fail(message, part = 'card') {
       if (part === 'more') { const button = body.querySelector('#reader-who-more'); if (button) button.disabled = false; rest?.replaceChildren(failure(message, 'more')); }
-      else body.replaceChildren(failure(message, 'card'));
+      else { root.classList.remove('is-writing'); body.replaceChildren(failure(message, 'card')); }
     },
     close() { if (root.hidden) return false; const inside = root.contains(document.activeElement); root.hidden = true; body.replaceChildren(); tabs.replaceChildren(); rest = null; return inside; },
   };

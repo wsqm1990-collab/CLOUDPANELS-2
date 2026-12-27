@@ -50,10 +50,14 @@ export function namesRequest(lines, comicLine = '') {
 
 /** The AI's names, checked: each must really be in its line. `lines[i]` = the names in line i. */
 export function parseNames(reply, lines) {
-  const text = String(reply || ''), start = text.indexOf('{'), end = text.lastIndexOf('}');
-  let data = null;
-  if (start >= 0 && end > start) { try { data = JSON.parse(text.slice(start, end + 1)); } catch { data = null; } }
-  if (!data || typeof data !== 'object' || (!Array.isArray(data.names) && !Array.isArray(data.speakers))) throw Object.assign(new Error('The AI did not list the names of this page.'), { type: 'empty_answer' });
+  const text = String(reply || ''); let data = null;
+  // (Sometimes it thinks again and writes the list a second time, or adds a word after it: the last list counts.)
+  for (const { index } of [...text.matchAll(/\{\s*"(?:names|speakers)"\s*:/g)].reverse()) {
+    const list = text.slice(index);
+    for (let end = list.lastIndexOf('}'), tries = 0; end > 0 && tries < 6 && !data; end = list.lastIndexOf('}', end - 1), tries++) { const read = partialJson(list.slice(0, end + 1)); if (Array.isArray(read?.names) || Array.isArray(read?.speakers)) data = read; }
+    if (data) break;
+  }
+  if (!data) throw Object.assign(new Error('The AI did not list the names of this page.'), { type: 'empty_answer' });
   const kindOf = value => (WHO_KINDS.includes(value) ? value : 'other'), wikiOf = item => { const wiki = clean(item.wiki, 120); return { ...(wiki ? { wiki } : {}), ...(item.secret === true ? { secret: true } : {}) }; };
   const perLine = lines.map(() => []);
   for (const item of Array.isArray(data.names) ? data.names.slice(0, 300) : []) {
@@ -113,7 +117,7 @@ const FIELDS = {
 - role: em poucas palavras, o que ele é e de onde, como "Vilão dos X-Men" ou "Cidade do Batman".
 - who: um resumo de quem ele é: o que faz, os poderes ou habilidades e de que lado está. De 2 a 4 frases curtas.
 - origin: a história de origem dele: de onde veio e como virou quem é (não quem o criou nem em que revista estreou). De 1 a 3 frases curtas.`,
-  past: `- sofar: o que aconteceu com ele nas histórias ANTERIORES e fez ele ter importância na história que o leitor está lendo. Primeiro entenda o balão que ele tocou, e conte o que explica por que falam dele, e desse jeito. Só as histórias que se ligam a esta, da mais antiga para a mais nova, até a última que explica a situação dele agora; cite pelo nome e pelo ano as que você sabe com certeza, como "em Mutant Massacre (1986)". De 2 a 5 frases curtas.
+  past: `- sofar: o que aconteceu com ele nas histórias ANTERIORES e fez ele ter importância na história que o leitor está lendo. Primeiro entenda o balão que ele tocou, e conte o que explica por que falam dele, e desse jeito. Só as histórias que se ligam a esta, da mais antiga para a mais nova, até a última antes desta edição; cite pelo nome e pelo ano as que você sabe com certeza, como "em Mutant Massacre (1986)". Termine dizendo como ele estava logo antes desta edição: de que lado, onde, vivo, morto ou sumido. De 2 a 5 frases curtas.
 - relations: o que ele já viveu, nas histórias anteriores, com quem fala no balão e com os outros personagens desta página: até 3, primeiro quem fala no balão. with = o nome dessa pessoa; text = uma frase curta. Se nunca se encontraram antes, deixe essa pessoa de fora.`,
 };
 const SAME_NAME = '- Primeiro descubra de quem se trata. O mesmo nome pode ser de personagens diferentes em universos, épocas e versões diferentes: use a revista, o ano, quem fala e as outras falas. A versão certa é a do universo desta revista (a linha principal, Ultimate, Absolute, um Elseworlds…).';
@@ -158,6 +162,7 @@ ${SAME_NAME}
 - Junte o que você sabe de quadrinhos com os trechos da Wikipédia que vêm junto. Eles contam também o que vem depois da história que o leitor está lendo: pare antes dela. Se nem eles nem o que você sabe com certeza explicarem o que o balão diz dele, faça uma pesquisa com web_search antes de chamar show_past.
 ${SURE}
 - Se ele estreia nesta história ou só existe nela, mande sofar e relations vazios.
+- Não repita nem explique o que está escrito na página: isso ele já leu.
 - Equipe, lugar, objeto ou saga: o mesmo, adaptado (sofar = o que já aconteceu ali, com aquilo ou naquela saga; relations = a ligação de quem fala com aquilo).
 
 ${howToWrite(language)}`;

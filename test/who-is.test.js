@@ -26,7 +26,10 @@ test('names of a page: only those really in each line, and speakers with a name'
   assert.deepEqual(Object.keys(names.speakers), ['cyclops']);
   assert.deepEqual(namesAt(names, lines, [0]).map(item => [item.name, Boolean(item.speaking)]), [['Chuck', false], ['Sinister', false], ['Cyclops', true]], 'the names mentioned first, then who speaks');
   assert.deepEqual(namesAt(names, lines, [1]), [], 'a speaker without a name gives none');
-  assert.throws(() => parseNames('I am not sure.', lines), { type: 'empty_answer' });
+  assert.throws(() => parseNames('I am not sure.', lines), { type: 'empty_answer' }); assert.throws(() => parseNames('{"a":1}', lines), { type: 'empty_answer' });
+  // Written twice, or with words around it: the last list counts.
+  const twice = parseNames('{"names":[{"line":1,"name":"Chuck","who":"Chuck"}],"speakers":[]}\nWait, Chuck is Xavier:\n{"names":[{"line":1,"name":"Chuck","who":"Professor X"}],"speakers":[]}\nDone {ok}.', lines);
+  assert.deepEqual(twice.lines[0].map(item => item.who), ['Professor X']);
 });
 
 test('someone who says their own name is there once, as who speaks', () => {

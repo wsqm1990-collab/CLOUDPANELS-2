@@ -1,10 +1,11 @@
 // Browser test: "Who is this?". On a small phone, holding a finger on a balloon
 // shows its translation as always and, under it, the names in the balloon; a tap
-// on one opens its card (who, origin, the story so far, relations), "More" adds
-// the other stories, with the ones in the library ready to open, and "Ask more"
-// goes on in the assistant. Each name is asked once and kept on the device. With
-// the translator off the hold shows only the names; with both off, nothing.
-// Nothing goes to the real AI: its address answers from here. Run after
+// on one opens its card (who, origin, the story so far, relations), written from
+// Wikipedia in two parts at the same time; "More" adds the other stories, with
+// the ones in the library ready to open, and "Ask more" goes on in the assistant.
+// Each name is asked once and kept on the device. With the translator off the
+// hold shows only the names; with both off, nothing. Nothing goes to the real AI
+// nor to Wikipedia: their addresses answer from here. Run after
 // `npm run build`, with dist/ served locally:
 //   (cd dist && python3 -m http.server 8099) &
 //   CLOUDPANELS_URL=http://127.0.0.1:8099/index.html node test/e2e/who-is.e2e.cjs
@@ -24,8 +25,10 @@ const LINES = [
   { panel: 0, ...at(300, 900), kind: 'speech', speaker: 'Sherlock Holmes', voice: 'man', tone: 'normal', text: 'It is Moran.', translation: 'É o Moran.' },
 ];
 const scriptFor = translated => ({ language: 'en-US', mood: 'tense', intensity: 2, ambience: 'city', panels: [], lines: LINES.map(({ translation, ...line }) => (translated ? { ...line, translation } : line)) });
-const NAMES = { names: [{ line: 1, name: 'Moriarty', who: 'Professor James Moriarty', kind: 'character' }, { line: 1, name: 'Mycroft', who: 'Mycroft Holmes', kind: 'character' }, { line: 3, name: 'Moran', who: 'Colonel Sebastian Moran', kind: 'character' }],
-  speakers: [{ name: 'Dr. Watson', who: 'Dr. John Watson', kind: 'character' }, { name: 'Sherlock Holmes', who: 'Sherlock Holmes', kind: 'character' }] };
+const NAMES = { names: [{ line: 1, name: 'Moriarty', who: 'Professor James Moriarty', kind: 'character', wiki: 'Professor Moriarty' }, { line: 1, name: 'Mycroft', who: 'Mycroft Holmes', kind: 'character', wiki: 'Mycroft Holmes' }, { line: 3, name: 'Moran', who: 'Colonel Sebastian Moran', kind: 'character' }],
+  speakers: [{ name: 'Dr. Watson', who: 'Dr. John Watson', kind: 'character', wiki: 'Dr. Watson' }, { name: 'Sherlock Holmes', who: 'Sherlock Holmes', kind: 'character', wiki: 'Sherlock Holmes' }] };
+// What Wikipedia has (nothing on Moran: his card is looked up on the web in one go).
+const ARTICLES = { 'Professor Moriarty': 'Moriarty is a criminal mastermind.\n== Fictional character biography ==\nHe was a professor of mathematics.\n== In other media ==\nHe is in many films.', 'Mycroft Holmes': 'Mycroft is the elder brother.', 'Dr. Watson': 'Watson is a doctor.\n== Life ==\nIn Switzerland, a false letter from Professor Moriarty sent him away.\nHe married.', 'Sherlock Holmes': 'A detective.' };
 const CARDS = {
   Moriarty: { name: 'Professor Moriarty', role: 'Vilão de Sherlock Holmes', who: 'Professor de matemática que comanda em segredo o crime de Londres.', origin: 'Era um gênio da universidade e largou a carreira por causa de boatos.', sofar: 'Em The Final Problem (1893), ele e Sherlock lutaram à beira das cataratas de Reichenbach.', relations: [{ with: 'Sherlock Holmes', text: 'Seu maior inimigo.' }, { with: 'Dr. Watson', text: 'Tentou separá-lo de Sherlock na Suíça.' }] },
   Mycroft: { name: 'Mycroft Holmes', role: 'Irmão de Sherlock Holmes', who: 'Irmão mais velho de Sherlock, ainda mais inteligente do que ele.', origin: '', sofar: '', relations: [] },
@@ -64,7 +67,12 @@ const library = { version: 1, progress: {}, retired: {}, favorites: [], readLate
       };
     }, library);
     await context.route('**/samples/reader-demo.cbz', route => route.fulfill({ status: 200, contentType: 'application/octet-stream', body: book }));
-    const asked = { page: [], names: [], card: [], more: [] }; let busy = 0, holdCards = null;
+    const asked = { page: [], names: [], card: [], past: [], more: [], wiki: [] }; let busy = 0, holdCards = null, holdPast = null;
+    await context.route('https://en.wikipedia.org/**', route => {
+      const query = new URL(route.request().url()).searchParams, title = query.get('titles') || '', extract = ARTICLES[title];
+      asked.wiki.push(title || `search: ${query.get('srsearch')}`);
+      return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify({ query: query.get('list') ? { search: [] } : { pages: [extract ? { title, extract } : { title, missing: true }] } }) });
+    });
     const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, OPTIONS' };
     await context.route('https://api.anthropic.com/**', async route => {
       if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
@@ -72,13 +80,15 @@ const library = { version: 1, progress: {}, retired: {}, favorites: [], readLate
       const json = value => route.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: JSON.stringify({ id: 'msg_test', type: 'message', role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(value) }] }) });
       const flow = text => route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'text/event-stream' }, body: text });
       const tools = (body.tools || []).map(tool => tool.name), told = JSON.stringify(body.messages);
-      if (tools.includes('show_card')) {
+      const card = CARDS[/Nome que ele quer conhecer: \\"([^"\\]+)\\"/.exec(told)?.[1]] || { name: '?', who: '?' };
+      if (tools.includes('show_card') || tools.includes('show_who')) {
         asked.card.push({ system, told, tools });
         if (holdCards) await holdCards;
         if (busy > 0) { busy--; return route.fulfill({ status: 529, headers: cors, contentType: 'application/json', body: JSON.stringify({ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }) }); }
-        const name = /Nome que ele quer conhecer: \\"([^"\\]+)\\"/.exec(told)?.[1];
-        return flow(events({ tool: 'show_card', input: CARDS[name] || { name, who: '?' } }));
+        const { name, role, who, origin } = card;
+        return flow(events({ tool: tools[0], input: tools[0] === 'show_card' ? card : { name, role, who, origin } }));
       }
+      if (tools.includes('show_past')) { asked.past.push({ system, told, tools }); if (holdCards) await holdCards; if (holdPast) await holdPast; return flow(events({ tool: 'show_past', input: { sofar: card.sofar || '', relations: card.relations || [] } })); }
       if (tools.includes('show_more')) {
         asked.more.push({ system, told, tools });
         return flow(events({ tool: 'show_more', input: MORE }));
@@ -119,13 +129,20 @@ const library = { version: 1, progress: {}, retired: {}, favorites: [], readLate
     let release; holdCards = new Promise(resolve => { release = resolve; });
     await page.click('#reader-translation [data-who="Moriarty"]'); await page.waitForTimeout(300);
     check(/Looking up Moriarty…/.test(await cardText()) && await small() === '', 'while it looks: "Looking up Moriarty…"', await cardText());
-    release(); holdCards = null; await waitCard('cataratas');
+    let releasePast; holdPast = new Promise(resolve => { releasePast = resolve; });
+    release(); holdCards = null; await waitCard('Era um gênio');
     shown = await cardText();
-    check(shown === 'Moriarty | Mycroft | Dr. Watson · speaking | Professor Moriarty | × | Vilão de Sherlock Holmes | Professor de matemática que comanda em segredo o crime de Londres. | Origin | Era um gênio da universidade e largou a carreira por causa de boatos. | The story so far | Em The Final Problem (1893), ele e Sherlock lutaram à beira das cataratas de Reichenbach. | Relation | Dr. Watson: Tentou separá-lo de Sherlock na Suíça. | Sherlock Holmes: Seu maior inimigo. | More | Ask more',
+    check(/Professor de matemática[^|]* \| Origin \| Era um gênio[^|]* \| The story so far \| Looking at the earlier stories…$/.test(shown), 'who it is comes first, while the earlier stories are still being looked at', shown);
+    const top = () => page.evaluate(() => Math.round(document.querySelector('#reader-who .reader-who-text').getBoundingClientRect().top)), readAt = await top();
+    releasePast(); holdPast = null; await waitCard('cataratas');
+    check(Math.abs(await top() - readAt) < 2, 'what is being read stays in its place while the rest arrives', `${readAt} → ${await top()}`);
+    shown = await cardText();
+    check(shown === 'Moriarty | Mycroft | Dr. Watson · speaking | Professor Moriarty | × | Vilão de Sherlock Holmes | Professor de matemática que comanda em segredo o crime de Londres. | Origin | Era um gênio da universidade e largou a carreira por causa de boatos. | The story so far | Em The Final Problem (1893), ele e Sherlock lutaram à beira das cataratas de Reichenbach. | Relation | Dr. Watson: Tentou separá-lo de Sherlock na Suíça. | Sherlock Holmes: Seu maior inimigo. | Source: Wikipedia | More | Ask more',
       'the card: who, origin, the story so far, and the relation with who speaks first', shown);
     check(!/In this story/.test(shown), 'nothing about the role in the story being read');
     const told = asked.card[0]?.told || '';
     check(/Revista que ele está lendo: The Return 01/.test(told) && /Página 1 de 3/.test(told) && /► Dr\. Watson: \\"If Moriarty is alive/.test(told) && /Não conte o papel dele na história que o leitor está lendo/.test(asked.card[0]?.system || '') && /português do Brasil/.test(asked.card[0]?.system || ''), 'the AI knows the comic, the page and the balloon, and must not tell the story being read', told.slice(0, 200));
+    check(asked.wiki.join() === 'Professor Moriarty,Dr. Watson,Mycroft Holmes' && /He was a professor of mathematics/.test(told) && !/many films/.test(told) && /O que o artigo da Wikipédia sobre Dr\. John Watson diz dele:[^]*a false letter from Professor Moriarty/.test(asked.past[0]?.told || '') && !/He married/.test(asked.past[0]?.told || ''), 'written from Wikipedia: its article, and what the one speaking’s says of it', JSON.stringify(asked.wiki));
     check(await fits('#reader-who') && await tall(), 'the card fits a small phone');
 
     // 3. More: the other stories, with the ones in the library to open.
@@ -141,7 +158,7 @@ const library = { version: 1, progress: {}, retired: {}, favorites: [], readLate
     // 4. Another name of the balloon; then a touch on the page puts it away without turning it.
     await page.evaluate(() => { window.live = 60; });
     await page.click('.reader-who-tabs button:nth-child(2)'); await waitCard('Irmão mais');
-    const writing = await page.evaluate(() => ({ text: document.querySelector('#reader-who .reader-who-text')?.textContent || '', dot: Boolean(document.querySelector('#reader-who .reader-who-writing')), more: Boolean(document.querySelector('#reader-who-more, #reader-who-ask')) }));
+    const writing = await page.evaluate(() => ({ text: document.querySelector('#reader-who .reader-who-text')?.textContent || '', dot: Boolean(document.querySelector('#reader-who .reader-who-writing, #reader-who .reader-who-wait')), more: Boolean(document.querySelector('#reader-who-more, #reader-who-ask')) }));
     check(writing.text.length < CARDS.Mycroft.who.length && writing.dot && !writing.more, 'the card shows while it is being written, its buttons only at the end', JSON.stringify(writing));
     await waitCard('More'); await page.evaluate(() => { window.live = 0; });
     shown = await cardText();
@@ -172,7 +189,7 @@ const library = { version: 1, progress: {}, retired: {}, favorites: [], readLate
     await page.click('#reader-translation [data-who="Moran"]'); await waitCard('Try again');
     check(/Could not find this out right now\. The AI service is busy right now/.test(await cardText()), 'the AI busy twice: it says so', await cardText());
     await page.click('#reader-who .reader-who-failed button'); await waitCard('melhor atirador');
-    check(/Coronel e o melhor atirador/.test(await cardText()), 'Try again brings the card');
+    check(/Coronel e o melhor atirador/.test(await cardText()) && !/Source: Wikipedia/.test(await cardText()) && asked.card.at(-1).tools.join() === 'show_card,web_search' && asked.wiki.some(item => /^search: Colonel Sebastian Moran/.test(item)), 'Try again brings the card (nothing on Wikipedia: looked up on the web)', JSON.stringify(asked.card.at(-1)?.tools));
     const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('cloudpanels-diagnostics-v1') || '[]').find(entry => entry.where === 'who'));
     check(Boolean(kept) && /"status":529/.test(kept.extra || '') && !/Moran/.test(JSON.stringify(kept)), 'the failure is kept in Diagnostics, without the name', kept && kept.extra);
 
