@@ -566,9 +566,10 @@ export function scriptKey(comic, page) {
   return JSON.stringify(['aloud-v1', String(comic.source || ''), comic.id, size, String(comic.name || '').slice(0, 300), String(page)]);
 }
 
-/** Page scripts on this device; the oldest-used go beyond `maxEntries`. */
+/** Page scripts on this device; the oldest-used go beyond `maxEntries`. (`valid`: which kept entries are usable.) */
+const usableScript = script => script?.v === 1 && Array.isArray(script.lines);
 export class ScriptDisk {
-  constructor({ name = 'cloudpanels-read-aloud-v1', maxEntries = 20000 } = {}) { this.name = name; this.maxEntries = maxEntries; this.opening = null; this.puts = 0; }
+  constructor({ name = 'cloudpanels-read-aloud-v1', maxEntries = 20000, valid = usableScript } = {}) { this.name = name; this.maxEntries = maxEntries; this.valid = valid; this.opening = null; this.puts = 0; }
   _open() {
     if (!globalThis.indexedDB) return Promise.resolve(null);
     if (this.opening) return this.opening;
@@ -596,7 +597,7 @@ export class ScriptDisk {
       const request = store.get(key);
       request.onsuccess = () => {
         const row = request.result;
-        if (!row || row.script?.v !== 1 || !Array.isArray(row.script.lines)) return;
+        if (!row || !this.valid(row.script)) return;
         if (!(row.accessedAt > Date.now() - 6 * 3600 * 1000)) store.put({ ...row, accessedAt: Date.now() });
         result(row.script);
       };

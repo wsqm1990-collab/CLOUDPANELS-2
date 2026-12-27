@@ -21,6 +21,9 @@ import { createBackgroundListening, backgroundListeningSupported } from './backg
 import { noteAloud, listeningBeat } from './aloud-log.js';
 import { createLockScreen } from './lock-screen.js';
 import { assistantStore, friendlyError } from './assistant.js';
+import { readAbout } from './encyclopedia.js';
+import { WHO_VERSION, articleWords, cardAsChat, comicLine, namesAt, peopleOn, placeStories, requestCard, requestMore, requestNames, whoKey } from './who-is.js';
+import { WHO_WORDS, createWhoCard } from './who-card.js';
 import { rubberBand, inverseRubberBand, releaseVelocity, lockAxis, decidePageTurn, turnDuration, stepScroll, neighbourGeometry, entryEdge, stripDrag, sideDragAction, sideStep } from './reader-gestures.js';
 
 const MiB = 1024 * 1024;
@@ -160,7 +163,7 @@ export class ReadingRangeBuffer {
 }
 ReadingRangeBuffer.CHUNK = 4 * MiB;
 
-export function createReaderController({ store, onChange, onActivity, onCoverFirstPage, onNextComic, nextFrom, readingTip } = {}) {
+export function createReaderController({ store, onChange, onActivity, onCoverFirstPage, onNextComic, nextFrom, readingTip, whoContext, whoIndex, onOpenStory, onAskMore } = {}) {
   if (!store) throw new Error('The reader needs a library store.');
   const element = id => { const node = document.getElementById(id); if (!node) throw new Error(`Missing reader control: ${id}`); return node; };
   const dialog = element('reader'), stage = element('reader-stage'), image = element('reader-image');
@@ -187,6 +190,9 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
   const voiceNote = document.createElement('div'); voiceNote.className = 'reader-voice-note'; voiceNote.id = 'reader-voice-note'; voiceNote.setAttribute('role', 'status'); voiceNote.hidden = true; shell.append(voiceNote);
   // Balloon translator (optional): pressing and holding a balloon shows its translation here.
   const translationCard = document.createElement('div'); translationCard.className = 'reader-translation'; translationCard.id = 'reader-translation'; translationCard.setAttribute('role', 'status'); translationCard.hidden = true; shell.append(translationCard);
+  // Who is this? (optional): the card of a name in a balloon.
+  const whoCard = createWhoCard({ parent: shell, words: () => whoWords(), onPick: index => openWho(index), onMore: () => { void showWhoMore(); }, onRetry: part => { if (part === 'more') void showWhoMore(); else openWho(whoState.active); },
+    onOpen: comicId => { closeWho(); onOpenStory?.(comicId); }, onAsk: () => askMoreAbout(), onClose: () => closeWho() });
   let voiceNoteTimer;
   function showVoiceNote(message, duration = 5000) { clearTimeout(voiceNoteTimer); voiceNote.textContent = message; voiceNote.hidden = false; voiceNoteTimer = setTimeout(() => { voiceNote.hidden = true; }, duration); }
   // A collection's reading tip for this volume: marks outside the page only. With the
@@ -886,6 +892,9 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
       : { title: 'Enlarge balloons', on: 'On', off: 'Off', note: 'Tap a balloon to see it bigger, cut out of the page; tap again to put it back. Works on this device, without internet. Off, nothing changes.' };
   // Balloon translator (optional, off at first): press and hold a balloon.
   const translateOn = () => store.state.settings.readerTranslate === true;
+  // Who is this? (optional, off at first): the same press and hold also shows the names in the balloon.
+  const whoOn = () => store.state.settings.readerWho === true, holdOn = () => translateOn() || whoOn();
+  const whoWords = () => WHO_WORDS[language()] || WHO_WORDS.en;
   const translateTo = () => {
     const chosen = store.state.settings.readerTranslateTo;
     if (TRANSLATE_NAMES[chosen]) return chosen;
@@ -2037,6 +2046,15 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
         catch (error) { statusMessage(error?.message || text().storage, true); }
       });
     }
+    // Who is this?: off unless chosen here, kept on this device.
+    const who = whoWords(), whoNote = document.createElement('p'); whoNote.style.cssText = 'font-size:12px;color:#bac8d7;line-height:1.6;margin-top:14px;'; whoNote.textContent = who.note;
+    const whoRow = document.createElement('div'); whoRow.className = 'row'; menu.append(whoNote, whoRow);
+    const whoToggle = popupButton(whoRow, `${who.title} ${whoOn() ? who.on : who.off}`, () => {
+      try { store.setSettings({ readerWho: !whoOn() }); checkSaved(); observePersistence(); }
+      catch (error) { statusMessage(error?.message || text().storage, true); return; }
+      switched('reader-who-toggle', applyTranslate);
+    }, whoOn());
+    whoToggle.id = 'reader-who-toggle'; whoToggle.setAttribute('aria-pressed', String(whoOn()));
     menu.append(enlargeNote, enlargeRow);
     // Balloon by balloon (with Enlarge balloons on): off, by tapping the corners, or by itself.
     if (enlargeOn()) {
@@ -2574,18 +2592,20 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
   }
   // ---- Balloon translator: press and hold a balloon to read it translated ----
   const translation = { token: 0, pages: new Map() };
-  function applyTranslate() { dialog.classList.toggle('reader-translate', translateOn()); if (!translateOn()) hideTranslation(); }
+  function applyTranslate() { dialog.classList.toggle('reader-translate', holdOn()); if (!holdOn()) hideTranslation(); if (!whoOn()) closeWho(); }
   function hideTranslation() { translation.token++; translationCard.hidden = true; translationCard.replaceChildren(); }
   function showTranslation({ translated = '', original = '', note = '' } = {}) {
     const main = document.createElement('p'); main.className = 'reader-translation-text'; main.textContent = translated || note;
     if (note) main.classList.add('reader-translation-note');
-    translationCard.replaceChildren(main);
+    // (With the translator off there is no translation: only the names go in it.)
+    translationCard.replaceChildren(...(translated || note ? [main] : []));
     if (original && original !== translated) { const source = document.createElement('p'); source.className = 'reader-translation-original'; source.textContent = original; translationCard.append(source); }
     translationCard.hidden = false;
   }
   translationCard.addEventListener('click', hideTranslation);
   // A page's lines with their translation: from read aloud (only the words are
   // translated, very cheap), or the AI reads the page once and translates it.
+  // (Without a target language: only its lines, for the names in them.)
   function pageTranslations(pageId, target) {
     const key = scriptKey(comic, pageId);
     if (!key) return Promise.reject(new Error(text().pageFailed));
@@ -2600,6 +2620,7 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
       const known = aloud.scripts.get(key) || aloud.scripts.get(`${key}|scenes`);
       let script = known ? await known.catch(() => null) : null;
       if (!script) script = await scriptDisk.get(key).catch(() => null);
+      if (script && !target) return script;
       if (Array.isArray(script?.translations?.[target]) && script.translations[target].length === script.lines.length) return script;
       const shot = script ? null : picture();
       // The AI busy or briefly out of reach (or an answer it did not finish): once more, a moment later.
@@ -2627,14 +2648,14 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
     return job;
   }
   async function translateAt(clientX, clientY) {
-    const words = translateLabels();
+    const words = translateLabels(), who = whoWords(), target = translateOn() ? translateTo() : '';
     if (!book || !comic || currentPage < 0 || loading) return;
     try { navigator.vibrate?.(12); } catch { /* No vibration here. */ }
-    if (!assistantStore.key) { showTranslation({ note: words.noKey }); return; }
+    if (!assistantStore.key) { showTranslation({ note: target ? words.noKey : who.noKey }); return; }
     const box = image.getBoundingClientRect(), x = (clientX - box.left) / box.width, y = (clientY - box.top) / box.height;
     if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) { showTranslation({ note: words.none }); return; }
-    const mine = ++translation.token, target = translateTo(), pageId = spreadPages.length > 1 ? spreadPages.join('+') : currentPage;
-    const waiting = setTimeout(() => { if (mine === translation.token) showTranslation({ note: words.working }); }, 150);
+    const mine = ++translation.token, pageId = spreadPages.length > 1 ? spreadPages.join('+') : currentPage, reading = comic;
+    const waiting = setTimeout(() => { if (mine === translation.token) showTranslation({ note: target ? words.working : who.looking }); }, 150);
     // The page's own balloons are looked for meanwhile: they say exactly which balloon the finger is on.
     const pageBalloons = shownDrawable ? findBalloonsOn(currentPage, shownDrawable, spreadPages.length > 1 ? { key: enlargeKey() } : {}).catch(() => null) : Promise.resolve(null);
     try {
@@ -2644,17 +2665,133 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
       if (mine !== translation.token) return;
       const hits = linesAtPoint(script, found?.balloons || [], x, y, { aspect: imageHeight && imageWidth ? imageHeight / imageWidth : 1.5 });
       if (!hits.length) { showTranslation({ note: words.none }); return; }
-      const translated = hits.map(({ line, index }) => script.translations?.[target]?.[index] || line.text).join('\n');
-      showTranslation({ translated, original: hits.map(({ line }) => line.text).join('\n') });
+      if (target) {
+        const translated = hits.map(({ line, index }) => script.translations?.[target]?.[index] || line.text).join('\n');
+        showTranslation({ translated, original: hits.map(({ line }) => line.text).join('\n') });
+      } else showTranslation();
+      if (whoOn() && reading === comic) void addNames(mine, { script, pageId, hits });
     } catch (error) {
       if (mine !== translation.token) return;
-      showTranslation({ note: error?.type === 'no_key' ? words.noKey : words.failed(friendlyError(error, language()) || '') });
+      showTranslation({ note: error?.type === 'no_key' ? words.noKey : (target ? words.failed : who.failed)(friendlyError(error, language()) || '') });
       // Kept in Settings → Diagnostics, to see why.
       if (error?.type !== 'no_key') try { window.dispatchEvent(new CustomEvent('cloudpanels-error', { detail: { where: 'translate', error, extra: { page: currentPage + 1, spread: spreadPages.length > 1, into: target, status: error?.status || 0, type: error?.type || '', attempts: error?.attempts || 1, cut: Boolean(error?.cut) } } })); } catch { /* Nothing more to do. */ }
     } finally { clearTimeout(waiting); }
   }
-  // Long presses on the page belong to the translator (no system menu then).
-  stage.addEventListener('contextmenu', event => { if (translateOn()) event.preventDefault(); });
+  // ---- Who is this?: the names in the balloon, and the card of the one tapped ----
+  const whoState = { token: 0, pages: new Map(), jobs: new Map(), articles: new Map(), names: [], active: 0, context: null, card: null, more: null, showing: '' };
+  const whoDisk = new ScriptDisk({ name: 'cloudpanels-who-v1', maxEntries: 3000, valid: kept => kept?.v === WHO_VERSION && Boolean(kept.card?.name) });
+  const whoTrouble = (part, error) => { try { window.dispatchEvent(new CustomEvent('cloudpanels-error', { detail: { where: 'who', error, extra: { part, page: currentPage + 1, status: error?.status || 0, type: error?.type || '', attempts: error?.attempts || 1 } } })); } catch { /* Only for the diagnostics. */ } };
+  // One request, with a time limit; the AI busy or an answer it did not finish: once more.
+  async function whoAsk(request, ms = 120000) {
+    for (let attempt = 1; ; attempt++) {
+      const controller = new AbortController(), timer = setTimeout(() => controller.abort(), ms);
+      try { return await request(controller.signal); }
+      catch (error) {
+        if (attempt >= 2 || !worthRetrying(error)) throw Object.assign(error, { attempts: attempt });
+        await new Promise(resolve => setTimeout(resolve, Math.min(20, Math.max(2, Number(error.retryAfter) || 3)) * 1000));
+      } finally { clearTimeout(timer); }
+    }
+  }
+  // The names on a page: asked once (its words only), kept with the page's lines.
+  function pageNames(pageId, script) {
+    if (script.names?.v === WHO_VERSION && script.names.lines?.length === script.lines.length) return Promise.resolve(script.names);
+    const key = scriptKey(comic, pageId), about = comicLine(comic);
+    if (whoState.pages.has(key)) return whoState.pages.get(key);
+    const job = whoAsk(signal => requestNames({ key: assistantStore.key, lines: script.lines, comicLine: about, signal }), 60000)
+      .then(names => { script.names = names; if (key) void scriptDisk.put(key, script).catch(() => {}); return names; });
+    whoState.pages.set(key, job); job.catch(() => { if (whoState.pages.get(key) === job) whoState.pages.delete(key); });
+    return job;
+  }
+  // Where the reader is, for the AI: the comic, the page, what was said (also on the two pages before, when they were read).
+  async function whereNow({ script, hits }) {
+    const reading = comic, page = (spreadPages.length > 1 ? Math.min(...spreadPages) : currentPage) + 1, pageCount = book?.pageCount || 0, before = [];
+    let extra = {}; try { extra = whoContext?.(reading, page) || {}; } catch { extra = {}; }
+    for (const earlier of [page - 2, page - 1]) {
+      if (earlier < 1) continue;
+      const key = scriptKey(reading, earlier - 1), held = aloud.scripts.get(key);
+      const kept = (held && await held.catch(() => null)) || await scriptDisk.get(key).catch(() => null);
+      if (kept?.lines?.length) before.push({ page: earlier, lines: kept.lines });
+    }
+    return { ...extra, comic: reading, page, pageCount, before, lines: script.lines, touched: hits.map(hit => hit.index) };
+  }
+  // Under the translation (or alone, with the translator off): the balloon's names, as buttons.
+  async function addNames(mine, { script, pageId, hits }) {
+    const words = whoWords(), box = document.createElement('div'), title = document.createElement('p'); box.className = 'reader-who-names'; title.className = 'reader-who-title'; title.textContent = words.looking;
+    box.append(title); translationCard.append(box);
+    const where = whereNow({ script, hits });
+    try {
+      const all = await pageNames(pageId, script), names = namesAt(all, script.lines, hits.map(hit => hit.index)), context = await where;
+      context.people = peopleOn(all, script.lines, context.touched);
+      if (mine !== translation.token || !box.isConnected) return;
+      if (!names.length) { if (translationCard.childElementCount > 1) box.remove(); else title.textContent = words.none; return; }
+      title.textContent = words.title;
+      const row = document.createElement('div'); row.className = 'reader-who-chips';
+      names.forEach((name, index) => {
+        const chip = document.createElement('button'); chip.type = 'button'; chip.className = 'reader-who-chip'; chip.dataset.who = name.name; chip.textContent = name.speaking ? `${name.name} · ${words.speaking}` : name.name;
+        chip.addEventListener('click', event => { event.stopPropagation(); whoState.names = names; whoState.context = context; openWho(index); });
+        row.append(chip);
+      });
+      box.append(row);
+    } catch (error) {
+      if (mine !== translation.token || !box.isConnected) return;
+      title.textContent = [words.namesFailed, friendlyError(error, language())].filter(Boolean).join(' '); whoTrouble('names', error);
+    }
+  }
+  function closeWho() { whoState.token++; whoState.card = whoState.more = null; whoState.showing = ''; if (whoCard.close() && dialog.open) stage.focus({ preventScroll: true }); }
+  // One look-up of each part of a name's card at a time, shown while it is written (`draw`); what came is kept on this device.
+  function whoPart(key, part, request, draw) {
+    const id = `${part}|${key}`; whoState.showing = id;
+    if (whoState.jobs.has(id)) return whoState.jobs.get(id);
+    const job = (async () => {
+      const kept = key ? await whoDisk.get(key).catch(() => null) : null;
+      if (kept?.[part]) return kept[part];
+      let latest = null, frame = 0, done = false;
+      const seen = () => whoState.showing === id && whoCard.isOpen && !done;
+      const found = await whoAsk(signal => request({ signal, onStatus: () => { if (seen()) whoCard.checking(part); },
+        onPart: written => { latest = written; frame ||= requestAnimationFrame(() => { frame = 0; if (seen()) draw(latest); }); } })).finally(() => { done = true; });
+      if (key) { const now = await whoDisk.get(key).catch(() => null); void whoDisk.put(key, { ...(now || {}), v: WHO_VERSION, [part]: found }).catch(() => {}); }
+      return found;
+    })();
+    whoState.jobs.set(id, job); job.catch(() => { if (whoState.jobs.get(id) === job) whoState.jobs.delete(id); });
+    if (whoState.jobs.size > 60) whoState.jobs.delete(whoState.jobs.keys().next().value);
+    return job;
+  }
+  const whoFailed = error => (error?.type === 'no_key' ? whoWords().noKey : whoWords().failed(friendlyError(error, language()) || ''));
+  function whoAbout() {
+    const { context, names, active } = whoState, name = names[active], into = translateTo();
+    return { name, context, language: into, key: whoKey({ comic: context.comic, name, language: into, part: context.part, page: context.page, pageCount: context.pageCount }), web: assistantStore.options.web !== false };
+  }
+  // What Wikipedia says of the name (the same article serves its card and its other stories).
+  const wikiOn = ({ name, context, web }, signal) => (web ? readAbout({ name, ...articleWords(name, context), kept: whoState.articles, signal }) : null);
+  function openWho(index) {
+    if (!whoState.names[index] || !whoState.context) return;
+    hideTranslation(); keepAwake.activity();
+    const mine = ++whoState.token; whoState.active = index; whoState.card = whoState.more = null;
+    whoCard.open(whoState.names, index);
+    const about = whoAbout(), speaker = about.context.lines[about.context.touched[0]]?.speaker || '';
+    whoPart(about.key, 'card', async live => requestCard({ ...about, ...live, wiki: await wikiOn(about, live.signal), key: assistantStore.key }), card => whoCard.show(card, { speaker, writing: true })).then(card => {
+      if (mine !== whoState.token) return;
+      whoState.card = card; whoCard.show(card, { speaker });
+    }, error => { whoTrouble('card', error); if (mine === whoState.token) whoCard.fail(whoFailed(error)); });
+  }
+  async function showWhoMore() {
+    const mine = whoState.token, card = whoState.card; if (!card) return;
+    const about = whoAbout(); whoCard.moreLoading();
+    // The stories he has open from here: found in the library each time, as it is now.
+    let index = null; const placed = more => { try { index ||= whoIndex?.() || null; return index ? placeStories(more, index, about.context.comic.id) : more; } catch { return more; } };
+    try {
+      const found = await whoPart(about.key, 'more', async live => requestMore({ ...about, ...live, card, wiki: await wikiOn(about, live.signal), key: assistantStore.key }), more => whoCard.showMore(placed(more), { writing: true }));
+      if (mine !== whoState.token) return;
+      whoState.more = found; whoCard.showMore(placed(found));
+    } catch (error) { whoTrouble('more', error); if (mine === whoState.token) whoCard.fail(whoFailed(error), 'more'); }
+  }
+  function askMoreAbout() {
+    const { card, more, context } = whoState; if (!card) return;
+    const chat = cardAsChat(card, more, { comic: context.comic, page: context.page, words: whoWords() });
+    closeWho(); onAskMore?.(chat);
+  }
+  // Long presses on the page belong to the translator and the names (no system menu then).
+  stage.addEventListener('contextmenu', event => { if (holdOn()) event.preventDefault(); });
   for (const button of [listenButton, listenFloat]) button.addEventListener('click', () => { if (aloud.on) stopAloud({ why: 'paused' }); else startAloud(); });
   // ---- Lock screen while listening: the screen stays on, black, and ignores
   // touches; for the phone the app is still in front, so reading never stops
@@ -3305,6 +3442,8 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
     // The quick menu goes with a touch on the page (and nothing else happens with that touch).
     if (popup?._quick) { hidePopup(); suppressClicksUntil = performance.now() + 450; return; }
     if (!translationCard.hidden) hideTranslation();
+    // A touch on the page puts the open card away (and does nothing else).
+    if (whoCard.isOpen) { closeWho(); suppressClicksUntil = performance.now() + 450; return; }
     activePointers.add(event.pointerId);
     touchPoints.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (touchPoints.size >= 2) { if (touchPoints.size === 2) beginPinch(); return; }
@@ -3320,8 +3459,8 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
       limits, startX: raw(caught.x, limits.maxLeft, stage.clientWidth), startY: raw(caught.y, limits.maxTop, stage.clientHeight), caught: caughtMoving,
       session: serial, page: pageSerial, panel, guided, overview, scrollLeft: stage.scrollLeft, scrollTop: stage.scrollTop,
       atLeft: caught.x <= 6, atRight: caught.x >= limits.maxLeft - 6, canPanX: slideable() };
-    // Balloon translator: a finger held still on the page.
-    if (translateOn()) {
+    // Balloon translator and Who is this?: a finger held still on the page.
+    if (holdOn()) {
       const g = gesture;
       g.hold = setTimeout(() => {
         if (gesture !== g || g.axis || g.distance > 10 || touchPoints.size > 1 || pinch) return;
@@ -3495,7 +3634,7 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
     serial++; pageSerial++; pageTransition.cancel(); turning = false; overview = false; guidedMode = 'whole'; cancelAnalysis(); cancelCamera(); cancelPrefetch(); pageController?.abort(); sessionController?.abort();
     pageController = sessionController = undefined;
     book?.close(); book = undefined; rangeBuffer?.clear(); rangeBuffer = undefined;
-    hideTranslation(); balloonStepper.reset(); orderPanelFinds.clear(); wallPictures.clear(); balloonZoom.close({ instant: true }); shownDrawable = null; translation.pages.clear(); balloonFinds.clear(); readableMemo = { key: '', found: null, steps: [] }; laidStep = null; laidSteps = null; laidPage = -1; balloonJobs.length = 0; dotsAt = ''; clearTimeout(dotsTimer); stepDots.classList.remove('is-visible'); comic = undefined; currentPage = -1; currentCrop = null; panel = 0; guidedFallbackPage = -1; positionCommitted = false; loading = false; editing = false; panMode = false; resumeButton.hidden = true; pointer = undefined; draft = [];
+    hideTranslation(); closeWho(); whoState.pages.clear(); whoState.jobs.clear(); whoState.names = []; whoState.context = null; balloonStepper.reset(); orderPanelFinds.clear(); wallPictures.clear(); balloonZoom.close({ instant: true }); shownDrawable = null; translation.pages.clear(); balloonFinds.clear(); readableMemo = { key: '', found: null, steps: [] }; laidStep = null; laidSteps = null; laidPage = -1; balloonJobs.length = 0; dotsAt = ''; clearTimeout(dotsTimer); stepDots.classList.remove('is-visible'); comic = undefined; currentPage = -1; currentCrop = null; panel = 0; guidedFallbackPage = -1; positionCommitted = false; loading = false; editing = false; panMode = false; resumeButton.hidden = true; pointer = undefined; draft = [];
     clearTimeout(restoreTimer); clearTimeout(hintTimer); clearTimeout(thumbSeedTimer); thumbSeedTimer = undefined; fitHint.hidden = true; clearTimeout(voiceNoteTimer); voiceNote.hidden = true; hidePopup(); resetGesture(); pagerAbort(); stopMotion(); clearStretch(); clearDecoded(); touchPoints.clear(); activePointers.clear(); cancelledPointers.clear(); closeIntent = undefined; dialog.classList.remove('editing-panels', 'reader-immersive', 'reader-loading', 'reader-error', 'reader-controls-sleeping', 'reader-fit-fill', 'reader-panning', 'reader-guided', 'reader-guided-moving'); immersive = false; restoreButton.hidden = true;
     overlay.replaceChildren(); overlay.classList.remove('editing');
     image.removeAttribute('src'); showImage(false); imageWidth = imageHeight = pageWidth = 0;
@@ -3560,6 +3699,7 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
   function dismissReaderControls(event) {
     event.preventDefault();
     if (balloonZoom.isOpen) { balloonStepper.stop(); balloonZoom.close(); return; }
+    if (whoCard.isOpen) { closeWho(); return; }
     if (editing) finishEditing();
     else if (popup) { hidePopup(); updateControls(); normalStatus(); }
     else { setImmersive(false); wakeRestore(); }
@@ -3694,7 +3834,7 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
         if (!dialog.open) return { open: false };
         return { open: true, page: currentPage, pages: book?.pageCount || 0, loading, turning, paging: Boolean(pager), touch: Boolean(gesture || pinch),
           spread: spreadPages.length > 1, guided, overview, analysis: analysisPending, balloons: balloonRunning, steps: stepsMode(), enlarge: enlargeOn(),
-          translate: translateOn(), aloud: aloud.on, listen: listenState || '', image: [imageWidth, imageHeight], width: Math.round(pageWidth), buffered: Math.round(controller.bufferedBytes / 1048576) };
+          translate: translateOn(), who: whoOn(), aloud: aloud.on, listen: listenState || '', image: [imageWidth, imageHeight], width: Math.round(pageWidth), buffered: Math.round(controller.bufferedBytes / 1048576) };
       } catch { return { open: Boolean(dialog?.open) }; }
     },
   };

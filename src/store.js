@@ -161,6 +161,8 @@ function settings(value, previous = defaultState().settings) {
     // Balloon translator (press and hold a balloon): optional, off at first; '' = the device's language.
     readerTranslate: typeof value.readerTranslate === 'boolean' ? value.readerTranslate : previous.readerTranslate === true,
     readerTranslateTo: ['', 'pt-BR', 'es', 'en'].includes(value.readerTranslateTo) ? value.readerTranslateTo : (['pt-BR', 'es', 'en'].includes(previous.readerTranslateTo) ? previous.readerTranslateTo : ''),
+    // Who is this? (press and hold a balloon to see who its names are): optional, off at first.
+    readerWho: typeof value.readerWho === 'boolean' ? value.readerWho : previous.readerWho === true,
     // Enlarge balloons (tap a balloon to see it bigger): optional, off at first.
     readerEnlargeBalloons: typeof value.readerEnlargeBalloons === 'boolean' ? value.readerEnlargeBalloons : previous.readerEnlargeBalloons === true,
     // Balloon by balloon (with Enlarge balloons): off at first; by tapping the corners, or by itself.
