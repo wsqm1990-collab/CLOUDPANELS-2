@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cardAsChat, cardPrompt, cardRequest, cleanCard, cleanMore, comicLine, findStory, morePrompt, namesAt, namesPrompt, namesRequest, parseNames, partialJson, pastPrompt, peopleOn, placeStories, relationsFor, requestCard, requestMore, requestNames, startPrompt, whoKey } from '../src/who-is.js';
+import { cardAsChat, cardPrompt, cardRequest, cleanCard, cleanMore, comicLine, findStory, morePrompt, namesAt, namesPrompt, namesRequest, parseNames, partialJson, pastPrompt, peopleOn, placeStories, relationsFor, sureNumbers, requestCard, requestMore, requestNames, startPrompt, whoKey } from '../src/who-is.js';
 import { askAssistant, buildLibraryIndex } from '../src/assistant.js';
 import { parseMetadata } from '../src/store.js';
 import { WHO_WORDS } from '../src/who-card.js';
@@ -208,6 +208,11 @@ test('a secret identity: more thought from the start, and no article to follow',
   const sent = [], fetchImpl = async (url, init) => { const body = JSON.parse(init.body), tool = body.tools[0].name; sent.push(body); return stream({ tool, input: tool === 'show_who' ? { name: 'X', who: 'Y' } : { sofar: '', relations: [] } }); };
   const card = await requestCard({ key: 'k', name: { name: 'Winter Soldier', who: 'Winter Soldier', secret: true }, context: { comic, lines, touched: [0] }, wiki: WIKI, ask: request => askAssistant({ ...request, fetchImpl }) });
   assert.deepEqual(sent.map(body => body.output_config.effort), ['medium', 'medium']); assert.equal(card.source, undefined); assert.equal(card.sofar, '');
+});
+test('an issue number is only shown when what was read has it', () => {
+  const read = 'She first appeared in Uncanny X-Men #96 (1975). See issues 141 and 142, and Avengers #1–12.';
+  assert.equal(sureNumbers('Em Uncanny X-Men #96 (1975), ela chega. Em Uncanny X-Men #150 (1981), some.', read), 'Em Uncanny X-Men #96 (1975), ela chega. Em Uncanny X-Men (1981), some.');
+  assert.equal(sureNumbers('Em #141–142 e #1–12; em X-Men #125–128, não.', read), 'Em #141–142 e #1–12; em X-Men, não.'); assert.equal(sureNumbers('Em X #5.', ''), 'Em X #5.', 'nothing to check against');
 });
 test('one part failing stops the card; a name Wikipedia has nothing on is looked up on the web in one go', async () => {
   let stopped = 0;

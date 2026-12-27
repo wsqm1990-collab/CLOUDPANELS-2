@@ -83,7 +83,11 @@ export function stretches(article, { part = 'all', about = [], name = '', series
   if (open.reduce((sum, entry) => sum + entry.item.text.length + 1, 0) <= limit) open.forEach(take);
   else {
     const opening = open.filter(entry => !entry.item.path.length);
-    if (part === 'start') [...opening.slice(0, 2), ...life.slice(0, 4), open.find(entry => entry.item.path.some(heading => /powers|abilities|skills|poderes|habilidades/.test(heading)))].forEach(take);
+    if (part === 'start') {
+      [...opening.slice(0, 2), ...life.slice(0, 4), open.find(entry => entry.item.path.some(heading => /powers|abilities|skills|poderes|habilidades/.test(heading)))].forEach(take);
+      // (One section of a list has none of these: its beginning.)
+      for (const entry of open) { if (used > 1500) break; take(entry); }
+    }
     else {
       if (part === 'all') [opening[0], ...life.slice(0, 3)].forEach(take);
       const score = entry => entry.hits * 2 + entry.near + (entry.life ? 1.5 : 0);
@@ -132,9 +136,10 @@ function laidOut(entries) {
 
 /**
  * What Wikipedia has for one name's card, cut for the comic being read:
- * { title, url, start, past, text, people: [{ name, text }] } — how the story of
- * the name begins, the part that leads to this comic, both together, and what the
- * articles of `people` (who is speaking to or of them) say of the name. Null when
+ * { title, url, start, past, text, known, people: [{ name, text }] } — how the
+ * story of the name begins, the part that leads to this comic, both together, the
+ * whole article (to check facts against), and what the articles of `people` (who
+ * is speaking to or of them) say of the name. Null when
  * there is nothing, or it does not come in time: the card is then written without
  * it. `kept` keeps the articles of this session.
  */
@@ -154,6 +159,6 @@ export async function readAbout({ name, people = [], about = [], series = '', ye
     const cut = (part, limit) => (article ? stretches(article, { part, about, name: who, series, year, limit }) : '');
     const said = others.map((other, at) => ({ name: String(people[at].who || people[at].name), text: other && other.title !== article?.title ? mentions(other, { name: article ? `${who}/${plainTitle(article.title)}` : who, series, year }) : '' })).filter(item => item.text);
     const start = cut('start', 5000);
-    return start || said.length ? { title: article?.title || '', url: article?.url || '', start, past: cut('past', 9000), text: cut('all', 13000), people: said } : null;
+    return start || said.length ? { title: article?.title || '', url: article?.url || '', start, past: cut('past', 9000), text: cut('all', 13000), known: article?.text || '', people: said } : null;
   } finally { clearTimeout(timer); signal?.removeEventListener('abort', stop); }
 }

@@ -113,11 +113,11 @@ const FIELDS = {
 - role: em poucas palavras, o que ele é e de onde, como "Vilão dos X-Men" ou "Cidade do Batman".
 - who: um resumo de quem ele é: o que faz, os poderes ou habilidades e de que lado está. De 2 a 4 frases curtas.
 - origin: a história de origem dele: de onde veio e como virou quem é (não quem o criou nem em que revista estreou). De 1 a 3 frases curtas.`,
-  past: `- sofar: o que aconteceu com ele nas histórias ANTERIORES e fez ele ter importância na história que o leitor está lendo. Primeiro entenda o balão que ele tocou, e conte o que explica por que falam dele, e desse jeito. Só as histórias que se ligam a esta, da mais antiga para a mais nova, até a última que explica a situação dele agora; cite cada uma pelo nome e pelo ano, como "em Mutant Massacre (1986)" ou "em Uncanny X-Men #141–142 (1981)". De 2 a 5 frases curtas.
+  past: `- sofar: o que aconteceu com ele nas histórias ANTERIORES e fez ele ter importância na história que o leitor está lendo. Primeiro entenda o balão que ele tocou, e conte o que explica por que falam dele, e desse jeito. Só as histórias que se ligam a esta, da mais antiga para a mais nova, até a última que explica a situação dele agora; cite pelo nome e pelo ano as que você sabe com certeza, como "em Mutant Massacre (1986)". De 2 a 5 frases curtas.
 - relations: o que ele já viveu, nas histórias anteriores, com quem fala no balão e com os outros personagens desta página: até 3, primeiro quem fala no balão. with = o nome dessa pessoa; text = uma frase curta. Se nunca se encontraram antes, deixe essa pessoa de fora.`,
 };
 const SAME_NAME = '- Primeiro descubra de quem se trata. O mesmo nome pode ser de personagens diferentes em universos, épocas e versões diferentes: use a revista, o ano, quem fala e as outras falas. A versão certa é a do universo desta revista (a linha principal, Ultimate, Absolute, um Elseworlds…).';
-const SURE = `- O número da edição só entra quando está nos trechos da Wikipédia ou é um marco que você sabe de cor (como The Amazing Spider-Man #121). Nos outros casos, cite a história só pelo nome da saga ou da revista e pelo ano.
+const SURE = `- Revista, número e ano de cada acontecimento: só como estão nos trechos da Wikipédia, ou quando é um marco que qualquer fã sabe de cor. Quando o trecho conta o fato sem dizer em que revista ou ano foi, conte o fato do mesmo jeito, sem revista, sem número e sem ano. Um número ou um ano errado é pior do que nenhum.
 - Quem decide é você, com convicção. Nunca invente nomes, números, anos ou parentescos: o que não souber com certeza fica de fora, em vez de aparecer com dúvida. Nunca escreva na ficha que algo ficou de fora, nem por quê.`;
 const howToWrite = language => `Como escrever:
 - Em ${LANGUAGE_NAME[language] || LANGUAGE_NAME.en}, com frases curtas e palavras simples, como um amigo que entende muito de quadrinhos. Sem markdown, sem links e sem falar das fontes.
@@ -196,15 +196,24 @@ const START = {
 const written = (name, properties, required) => ({ name, description: 'Mostra ao leitor. Chame uma vez só, com tudo.', eager_input_streaming: true, input_schema: { type: 'object', properties, required } });
 const START_TOOL = written('show_who', START, ['name', 'who']), PAST_TOOL = written('show_past', PAST, ['sofar', 'relations']), CARD_TOOL = written('show_card', { ...START, ...PAST }, ['name', 'who']);
 
+/**
+ * An issue number is only shown when what was read has it ("#121", "issue 121"):
+ * the AI sometimes completes one it is not sure of. The rest of the sentence stays.
+ */
+export function sureNumbers(text, sources) {
+  const known = String(sources || ''); if (!known) return text;
+  const has = number => new RegExp(`(?:#|\\b(?:issues?|nos?\\.?|numbers?|vol(?:ume)?s?\\.?|chapters?|ch\\.?|and|to|[-–&,])\\s*#?)\\s*0*${number}(?!\\d)`, 'i').test(known);
+  return text.replace(/\s*#\s?(\d{1,4})((?:\s*(?:[–-]|e|a|and|y)\s*#?\d{1,4})*)(?!\d)/g, (whole, first) => (has(Number(first)) ? whole : ''));
+}
 const cleanStart = input => { const name = prose(input?.name, 90), who = prose(input?.who, 700); return name && who ? { name, role: prose(input.role, 80), who, origin: prose(input.origin, 600) } : null; };
-function cleanPast(input) {
+function cleanPast(input, sources = '') {
   if (!input || typeof input !== 'object' || (input.sofar == null && !Array.isArray(input.relations))) return null;
   const relations = [];
   for (const item of Array.isArray(input.relations) ? input.relations : []) {
-    const whom = prose(item?.with, 60), text = prose(item?.text, 320);
+    const whom = prose(item?.with, 60), text = sureNumbers(prose(item?.text, 320), sources);
     if (whom && text && relations.length < 3 && !relations.some(other => foldName(other.with) === foldName(whom))) relations.push({ with: whom, text });
   }
-  return { sofar: prose(input.sofar, 1000), relations };
+  return { sofar: sureNumbers(prose(input.sofar, 1000), sources), relations };
 }
 /** A checked card, or null without the essentials. */
 export function cleanCard(input) { const start = cleanStart(input); return start && { v: WHO_VERSION, ...start, ...(cleanPast(input) || { sofar: '', relations: [] }) }; }
@@ -314,14 +323,15 @@ export async function requestCard({ key, name, context, wiki = null, language = 
   if (!wiki?.start) return withTool(CARD_TOOL, cleanCard, { ...asking(cardPrompt(language), `${told}${peopleText(wiki)}\n\nEscreva a ficha dele.`, { searches: 1, effort: 'medium' }), signal, onText: searching, onPart, takePart: cleanCard });
   // (One of the two failing stops the other.)
   const both = new AbortController(), stop = () => both.abort(signal?.reason); signal?.addEventListener('abort', stop, { once: true }); if (signal?.aborted) stop();
+  const sources = [wiki.known, wiki.start, wiki.past, ...(wiki.people || []).map(person => person.text)].filter(Boolean).join('\n'), checked = input => cleanPast(input, sources);
   const card = { v: WHO_VERSION, sofar: '', relations: [], ...(wiki.url && !name.secret ? { source: wiki.url } : {}) }; let begun = false, moving = false;
   const show = () => { if (begun) onPart?.({ ...card, ...(moving ? {} : { pending: true }) }); };
   try {
     const [start, past] = await Promise.all([
       withTool(START_TOOL, cleanStart, { ...asking(startPrompt(language), `${told}${quoted('Artigo da Wikipédia sobre ele (em inglês, só trechos):', wiki.start)}\n\nEscreva o começo da ficha dele.`, { searches: 0, effort: name.secret ? 'medium' : 'low' }), signal: both.signal,
         onPart: part => { Object.assign(card, part); begun = true; show(); }, takePart: cleanStart }),
-      withTool(PAST_TOOL, cleanPast, { ...asking(pastPrompt(language), `${told}${quoted('Trechos do artigo da Wikipédia sobre ele (em inglês):', wiki.past)}${peopleText(wiki)}\n\nEscreva como ele chegou até esta história.`, { searches: 1, effort: 'medium' }), signal: both.signal, onText: searching,
-        onPart: part => { if (!part.sofar && !part.relations.length) return; Object.assign(card, part); moving = true; show(); }, takePart: cleanPast }),
+      withTool(PAST_TOOL, checked, { ...asking(pastPrompt(language), `${told}${quoted('Trechos do artigo da Wikipédia sobre ele (em inglês):', wiki.past)}${peopleText(wiki)}\n\nEscreva como ele chegou até esta história.`, { searches: 1, effort: 'medium' }), signal: both.signal, onText: searching,
+        onPart: part => { if (!part.sofar && !part.relations.length) return; Object.assign(card, part); moving = true; show(); }, takePart: checked }),
     ]);
     return { ...card, ...start, ...past };
   } catch (error) { both.abort(); throw error; }
