@@ -5,7 +5,7 @@
 // cards, the other stories, and the time and cost of each request. The cards
 // are read by a person afterwards; only the plain giveaways are checked here.
 //
-//   ANTHROPIC_API_KEY=... node bench/who.mjs [--only moira,gwen] [--more gwen] [--budget 1] [--effort medium] [--language pt-BR]
+//   ANTHROPIC_API_KEY=... node bench/who.mjs [--only moira,gwen] [--more gwen] [--budget 1] [--effort show_past:low] [--times 3] [--language pt-BR]
 //
 // The key is read from the environment only; it is never printed or saved.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -95,6 +95,7 @@ function recorder() {
         let event; try { event = JSON.parse(data); } catch { continue; }
         if (event.type === 'message_start') Object.assign(request.usage, event.message?.usage || {});
         else if (event.type === 'message_delta') { for (const [k, v] of Object.entries(event.usage || {})) if (v != null) request.usage[k] = v; if (event.delta?.stop_reason) request.stop = event.delta.stop_reason; }
+        else if (event.type === 'content_block_delta' && event.delta?.type === 'input_json_delta') request.json = (request.json || '') + (event.delta.partial_json || '');
         else if (event.type === 'content_block_start') { const block = event.content_block || {}; request.blocks.push(block.name || block.type); if (/_tool_result$/.test(block.type || '')) request.results.push(block.content?.error_code || (Array.isArray(block.content) ? block.content.slice(0, 5).map(item => item.url) : block.content?.url || '')); }
       }
     }
@@ -118,7 +119,7 @@ async function timed(job) {
 
 const efforts = Object.fromEntries(String(args.effort || '').split(',').filter(Boolean).map(item => item.split(':')));
 const out = []; let spent = 0;
-for (const test of CASES.filter(c => only.includes(c.id))) {
+for (const test of CASES.filter(c => only.includes(c.id)).flatMap(c => Array(Number(args.times) || 1).fill(c))) {
   if (spent >= budget) { console.log(`${test.id}: skipped (budget)`); continue; }
   const names = await timed(log => requestNames({ key, lines: test.lines, comicLine: comicLine(test.comic), ask: params => askWithImages({ ...params, fetchImpl: log.fetch }) }));
   spent += names.cost.total;
