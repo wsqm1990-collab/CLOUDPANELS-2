@@ -109,7 +109,8 @@ const NO_SPOILERS = `Sem spoiler — a regra mais importante:
 - A história que ele está lendo é a desta edição (num volume, a da parte em que ele está). O que saiu antes dela, mesmo na mesma saga, ele já pode saber.
 - Não conte o papel dele na história que o leitor está lendo, nem nada do que acontece nela: isso ele descobre lendo. A ficha para no ponto em que essa história começa e nem fala desta edição.
 - Não conte nada do que vem depois dela: mortes, voltas, traições, casamentos, mudanças de lado, identidades reveladas.
-- Se algo sobre ele só é revelado nesta história ou depois dela (quem ele é de verdade, quem está por trás de alguma coisa), não conte e nem dê a entender que existe um segredo.`;
+- Se algo sobre ele só é revelado nesta história ou depois dela (quem ele é de verdade, o que ele esconde, quem está por trás de alguma coisa), não conte e nem dê a entender que existe um segredo.
+- O que se sabia dele até ali, conte como fato. Nada de "parecia", "era visto como", "todos achavam que", "supostamente" ou "até então": essas palavras fazem o leitor desconfiar do que vem.`;
 
 const WHAT_FOR = 'de um nome que o leitor encontrou num balão do quadrinho que está lendo, no app CloudPanels. Ele segurou o dedo no balão porque não conhece, ou não lembra, quem é ou o que é, e está parado no meio da leitura esperando a resposta. Pode ser de qualquer quadrinho do mundo: americano, mangá, franco-belga, brasileiro.';
 const FIELDS = {
@@ -118,7 +119,7 @@ const FIELDS = {
 - who: um resumo de quem ele é: o que faz, os poderes ou habilidades e de que lado está. De 2 a 4 frases curtas.
 - origin: a história de origem dele: de onde veio e como virou quem é. De 1 a 3 frases curtas.
 Só o que acontece dentro da história: nada de bastidores (quem o criou, em que revista estreou, por que o autor o fez assim, em quem foi inspirado, o que os leitores acharam).`,
-  past: `- sofar: o que aconteceu com ele nas histórias ANTERIORES e fez ele ter importância na história que o leitor está lendo. Primeiro entenda o balão que ele tocou, e conte o que explica por que falam dele, e desse jeito. Só as histórias que se ligam a esta, da mais antiga para a mais nova, até a última antes desta edição; cite pelo nome e pelo ano as que você sabe com certeza, como "em Mutant Massacre (1986)". Termine dizendo como ele estava logo antes desta edição: de que lado, onde, vivo, morto ou sumido. De 2 a 5 frases curtas.
+  past: `- sofar: o que aconteceu com ele nas histórias ANTERIORES e fez ele ter importância na história que o leitor está lendo. Primeiro entenda o balão que ele tocou, e conte o que explica por que falam dele, e desse jeito. Só as histórias que se ligam a esta, da mais antiga para a mais nova, até a última antes desta edição; cite pelo nome e pelo ano as que você sabe com certeza, como "em Mutant Massacre (1986)". Termine com a situação dele logo antes desta edição, como um fato: de que lado, onde, vivo, morto ou sumido. De 2 a 5 frases curtas.
 - relations: o que ele já viveu, nas histórias anteriores, com quem fala no balão e com os outros personagens desta página: até 3, primeiro quem fala no balão. with = o nome dessa pessoa; text = uma frase curta. Se nunca se encontraram antes, deixe essa pessoa de fora.
 Antes de escrever, decida em before: ele já apareceu em histórias anteriores a esta edição? Se não, sofar e relations ficam vazios, sem explicar isso.`,
 };
@@ -259,8 +260,9 @@ export function cardRequest(name, context = {}) {
 }
 
 // The AI's own JSON as it comes, with what it sometimes forgets put right: a
-// quotation mark inside a text (a title, say) that was not marked as part of it.
-// A text only ends before the next name, or the end of its object or list.
+// quotation mark inside a text (a title, say) that was not marked as part of it,
+// and nothing at all where a list is empty ("relations": }). A text only ends
+// before the next name, or the end of its object or list.
 function mended(source) {
   const ends = /^\s*(?:$|[}\]]|,\s*(?:$|"[A-Za-z_]*(?:$|"\s*(?:$|:))|\{))/, stack = []; let out = '', inString = false, isName = false, nameNext = false;
   for (let at = 0; at < source.length; at++) {
@@ -271,6 +273,7 @@ function mended(source) {
       else out += char === '\n' ? '\\n' : char < ' ' ? ' ' : char;
       continue;
     }
+    if ('}],'.includes(char) && /:\s*$/.test(out)) out += 'null'; else if ('}]'.includes(char)) out = out.replace(/,\s*$/, '');
     if (char === '"') { inString = true; isName = nameNext; }
     else if (char === '{') { stack.push('}'); nameNext = true; } else if (char === '[') { stack.push(']'); nameNext = false; }
     else if (char === '}' || char === ']') { stack.pop(); nameNext = false; }
