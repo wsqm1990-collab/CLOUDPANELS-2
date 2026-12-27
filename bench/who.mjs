@@ -15,6 +15,16 @@ import { articleFor } from '../src/encyclopedia.js';
 import { costOf } from './prices.mjs';
 
 const here = new URL('.', import.meta.url).pathname;
+// Wikipedia, politely from a shared machine: one question at a time, waiting when told to.
+let wikiFree = Promise.resolve();
+const wikiFetch = (url, init = {}) => (wikiFree = wikiFree.catch(() => {}).then(async () => {
+  await new Promise(resolve => setTimeout(resolve, 1200));
+  for (let attempt = 0; ; attempt++) {
+    const at = Date.now(), response = await fetch(url, { ...init, signal: undefined, headers: { 'User-Agent': 'comic-reader-check/1.0' } });
+    if (response.status !== 429 || attempt >= 4) { wikiFetch.ms = Date.now() - at; return response; }
+    await new Promise(resolve => setTimeout(resolve, 1000 * Math.max(5, Number(response.headers.get('retry-after')) || 10)));
+  }
+}));
 const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, i, all) => (value.startsWith('--') ? [...pairs, [value.slice(2), all[i + 1]?.startsWith('--') || all[i + 1] == null ? 'true' : all[i + 1]]] : pairs), []));
 // (--articles: only what Wikipedia gives for each name, without the AI.)
 const key = process.env.ANTHROPIC_API_KEY || '', budget = Number(args.budget) || 1, language = args.language || 'pt-BR';
@@ -113,9 +123,9 @@ if (args.articles) {
   const OTHERS = { moira: ['Magneto (Erik Lehnsherr)', 'Professor X (Charles Xavier)'], winter: ['Captain America (Steve Rogers)', 'Nick Fury'], gwen: ['Spider-Man (Peter Parker)', 'Mary Jane Watson', 'Harry Osborn'], namor: ['Black Panther (T’Challa)', 'Mister Fantastic (Reed Richards)'], jason: ['Batman (Bruce Wayne)', 'Alfred Pennyworth', 'Joker'], guardians: ['Omni-Man', 'Invincible (Mark Grayson)'], genosha: ['Beast (Hank McCoy)', 'Cyclops (Scott Summers)', 'Magneto'], shanks: ['Monkey D. Luffy', 'Garp'] };
   for (const test of CASES) {
     const name = { name: test.name, who: test.name, kind: 'character', wiki: WIKI[test.id] }, context = { comic: test.comic, others: OTHERS[test.id] || [] }, words = articleWords(name, context);
-    let at = Date.now(); const whole = WIKI[test.id] ? await readArticle(WIKI[test.id]).catch(error => ({ text: 'ERROR ' + error.message })) : null, direct = Date.now() - at;
-    at = Date.now(); const article = await articleFor({ name, ...words }), took = Date.now() - at;
-    at = Date.now(); const searched = await articleFor({ name: { ...name, wiki: '' }, ...words }), search = Date.now() - at;
+    let at = Date.now(); const whole = WIKI[test.id] ? await readArticle(WIKI[test.id], { fetchImpl: wikiFetch }).catch(error => ({ text: 'ERROR ' + error.message })) : null, direct = Date.now() - at;
+    at = Date.now(); const article = await articleFor({ name, ...words, ms: 120000, fetchImpl: wikiFetch }), took = Date.now() - at;
+    at = Date.now(); const searched = await articleFor({ name: { ...name, wiki: '' }, ...words, ms: 120000, fetchImpl: wikiFetch }), search = Date.now() - at;
     out.push({ id: test.id, words, whole: { title: whole?.title, section: whole?.section, chars: whole?.text?.length || 0, ms: direct }, article: article && { ...article, ms: took }, searched: searched && { title: searched.title, chars: searched.text.length, ms: search } });
     console.log(`${test.id}: whole ${whole?.title || 'none'} ${whole?.text?.length || 0} chars ${direct} ms · cut ${article ? article.text.length : 0} chars · by searching: ${searched?.title || 'none'} ${search} ms`);
   }
@@ -129,7 +139,7 @@ for (const test of CASES.filter(c => only.includes(c.id))) {
   const name = found.find(item => item.name.toLowerCase().includes(test.name.toLowerCase())) || { name: test.name, who: test.name, kind: 'character' };
   const context = { comic: test.comic, page: test.page, pageCount: test.pageCount, folder: test.comic.metadata.folder, lines: test.lines, touched: test.touched,
     others: names.result ? [...new Set([...Object.values(names.result.speakers), ...names.result.lines.flat()].map(item => item.who))] : [] };
-  const readingAt = Date.now(), article = await articleFor({ name, ...articleWords(name, context) }), read = { ms: Date.now() - readingAt, title: article?.title || null, url: article?.url || null, text: article?.text || '' };
+  const article = await articleFor({ name, ...articleWords(name, context), ms: 120000, fetchImpl: wikiFetch }), read = { ms: wikiFetch.ms ?? 0, title: article?.title || null, url: article?.url || null, text: article?.text || '' };
   // (--effort medium: to compare how much it thinks.)
   const asking = log => params => askAssistant({ ...params, limits: { ...params.limits, ...(args.effort ? { effort: args.effort } : {}) }, fetchImpl: log.fetch });
   const card = await timed((log, onStatus, onPart) => requestCard({ key, name, context, article, language, onStatus, onPart, ask: asking(log) }));

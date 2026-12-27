@@ -197,11 +197,16 @@ export function partialJson(text) {
 /** What Wikipedia says of the name, for the AI to write from (`article` = { title, text }, of encyclopedia.js). */
 const articleText = article => (article?.text ? `\n\nArtigo da Wikipédia (em inglês, só os trechos que interessam): ${clean(article.title, 160)}\n"""\n${String(article.text).slice(0, 24000)}\n"""` : '\n\n(Não veio artigo da Wikipédia sobre ele.)');
 
-/** What to look for in the article: who is on the page, the series, the saga; the year; and a hint for the search. */
+/** What to look for in the article: who is on the page and the saga, the series, and the year. */
 export function articleWords(name, context = {}) {
   const meta = context.comic?.metadata || {}, self = foldName(name?.who || name?.name), others = (context.others || []).filter(other => other && foldName(other) !== self);
-  return { about: [...others, meta.series, context.collection?.name, String(context.part?.label || '').replace(/#.*$/, '')].map(value => clean(value, 120)).filter(Boolean),
-    hint: clean(meta.series || meta.title || context.comic?.name, 80).replace(/\.[a-z0-9]{2,4}$/i, ''), year: Number(String(meta.year || meta.title || context.comic?.name || '').match(/\b(?:19|20)\d\d\b/)?.[0]) || 0 };
+  // (Inside a big volume, the series and the year are those of the issue he is in, when they are known.)
+  const label = String(context.part?.label || ''), inside = clean(label.replace(/#.*$/, ''), 80);
+  return {
+    about: [...others, context.collection?.name].map(value => clean(value, 120)).filter(Boolean),
+    series: inside || clean(meta.series || meta.title || context.comic?.name, 80).replace(/\.[a-z0-9]{2,4}$/i, ''),
+    year: inside ? yearIn(label) : yearIn(meta.year) || yearIn(meta.title) || yearIn(context.comic?.name),
+  };
 }
 
 async function withTool(tool, take, { onPart, takePart, ...request }) {
