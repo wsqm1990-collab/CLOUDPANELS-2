@@ -150,6 +150,8 @@ test('what can be read of an answer still being written', () => {
   assert.deepEqual(partialJson(broken), { name: 'Jason Todd', sofar: 'Em "A Death in the Family", de 1988, o Coringa o matou. "Foi culpa minha", disse Batman: "nunca mais".', relations: [{ with: 'Alfred "Penny" Pennyworth', text: 'Cuidou dele.' }, { with: 'Batman', text: 'O adotou em "Batman" #408.' }] });
   for (let at = 1; at <= broken.length; at++) assert.ok(partialJson(broken.slice(0, at)), `broken at ${at}: ${broken.slice(0, at).slice(-30)}`);
   assert.equal(partialJson('{"who":"uma\nlinha"}').who, 'uma\nlinha');
+  // Nothing where a list is empty, or a comma too many.
+  assert.deepEqual(partialJson('{"before": true, "sofar": "Sumiu.", "relations": }'), { before: true, sofar: 'Sumiu.', relations: null }); assert.deepEqual(partialJson('{"sofar": , "relations": [{"with":"A","text":"b"}, ], }'), { sofar: null, relations: [{ with: 'A', text: 'b' }] });
   assert.deepEqual(partialJson(text), whole); assert.equal(partialJson('{"a":"caf\\u00e').a, 'caf'); assert.equal(partialJson(''), null); assert.equal(partialJson('nothing'), null);
 });
 
@@ -213,6 +215,18 @@ test('a secret identity: more thought from the start, and no article to follow',
   assert.deepEqual(sent.map(body => body.output_config.effort), ['medium', 'medium']); assert.equal(card.source, undefined); assert.equal(card.sofar, '');
   const more = await requestMore({ key: 'k', name: { name: 'Winter Soldier', secret: true }, card, context: { comic, lines, touched: [0] }, ask: answering(() => stream({ tool: 'show_more', input: { stories: [{ title: 'Captain America #1', when: 'before' }], sources: [{ url: 'https://en.wikipedia.org/wiki/The_Other_Name' }] } })).ask });
   assert.deepEqual([more.stories.length, more.sources], [1, []]);
+});
+test('an empty list left out of the answer: taken at the first time', async () => {
+  let asked = 0; const broken = '{"before": true, "sofar": "Sumiu.", "relations": }', events = piece => [{ type: 'message_start', message: { content: [] } }, { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 't', name: 'show_past', input: {} } }, { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: piece } }, { type: 'content_block_stop', index: 0 }, { type: 'message_delta', delta: { stop_reason: 'tool_use' } }].map(event => `data: ${JSON.stringify(event)}\n\n`).join('');
+  const fetchImpl = async (url, init) => { asked++; const tool = JSON.parse(init.body).tools[0].name; return tool === 'show_who' ? stream({ tool, input: { name: 'X', who: 'Y' } }) : new Response(events(broken), { status: 200 }); };
+  const card = await requestCard({ key: 'k', name: { name: 'X' }, context: { comic, lines, touched: [0] }, wiki: WIKI, ask: request => askAssistant({ ...request, fetchImpl }) });
+  assert.deepEqual([card.sofar, card.relations, asked], ['Sumiu.', [], 2]);
+});
+test('someone who only now appears has no earlier stories, whatever was written', async () => {
+  const answer = input => async (url, init) => { const tool = JSON.parse(init.body).tools[0].name; return stream({ tool, input: tool === 'show_who' ? { name: 'X', who: 'Y' } : input }); }, seen = [];
+  const asked = input => requestCard({ key: 'k', name: { name: 'X' }, context: { comic, lines, touched: [0] }, wiki: WIKI, onPart: part => seen.push(part), ask: request => askAssistant({ ...request, fetchImpl: answer(input) }) });
+  const debut = await asked({ before: false, sofar: 'Estreia aqui.', relations: [{ with: 'A', text: 'b' }] }); assert.deepEqual([debut.sofar, debut.relations], ['', []]); assert.doesNotMatch(JSON.stringify(seen), /Estreia aqui/);
+  assert.equal((await asked({ before: true, sofar: 'Sumiu.', relations: [] })).sofar, 'Sumiu.');
 });
 test('an issue number is only shown when what was read has it', () => {
   const read = 'She first appeared in Uncanny X-Men #96 (1975). See issues 141 and 142, and Avengers #1–12.';
