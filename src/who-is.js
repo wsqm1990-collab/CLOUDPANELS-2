@@ -4,9 +4,10 @@
 // matter in the one being read. Never what happens in the comic being read, nor
 // anything after it. "More" adds the story before, others it appears in and its
 // first appearance, with the ones in the library ready to open. The assistant's
-// AI (the reader's own key) does it: the card from what Wikipedia says of the
-// name (read here, encyclopedia.js), shown while it is being written; "More"
-// checked on the web. Each name is asked once per comic and kept on this device.
+// AI (the reader's own key) does it, from what Wikipedia says of the name (read
+// here, encyclopedia.js): who it is at once, and how it got to this comic a
+// moment later, both shown while they are being written; "More" is checked on the
+// web. Each name is asked once per comic and kept on this device.
 import { askAssistant, askWithImages } from './assistant.js';
 
 export const WHO_VERSION = 1;
@@ -90,6 +91,14 @@ export function namesAt(names, lines, indexes) {
   return out.slice(0, 8);
 }
 
+/** Everyone and everything named on the page, first those of the balloon touched (who speaks, then who is mentioned). */
+export function peopleOn(names, lines, touched = []) {
+  const out = [], add = item => { if (item && !out.some(other => foldName(other.who) === foldName(item.who))) out.push({ name: item.name, who: item.who, ...(item.wiki ? { wiki: item.wiki } : {}) }); };
+  const speaker = index => names?.speakers?.[foldName(lines?.[index]?.speaker)], all = (lines || []).map((_, index) => index);
+  for (const indexes of [touched, all]) { indexes.forEach(index => add(speaker(index))); indexes.forEach(index => (names?.lines?.[index] || []).forEach(add)); }
+  return out;
+}
+
 // ---- The card --------------------------------------------------------------------
 
 const NO_SPOILERS = `Sem spoiler — a regra mais importante:
@@ -97,55 +106,106 @@ const NO_SPOILERS = `Sem spoiler — a regra mais importante:
 - Não conte nada do que vem depois dela: mortes, voltas, traições, casamentos, mudanças de lado, identidades reveladas.
 - Se algo sobre ele só é revelado nesta história ou depois dela (quem ele é de verdade, quem está por trás de alguma coisa), não conte e nem dê a entender que existe um segredo.`;
 
-export function cardPrompt(language = 'en') {
-  return `Você escreve a ficha curta de um nome que o leitor encontrou num balão do quadrinho que está lendo, no app CloudPanels. Ele segurou o dedo no balão porque não conhece, ou não lembra, quem é ou o que é, e está parado no meio da leitura esperando a resposta. Pode ser de qualquer quadrinho do mundo: americano, mangá, franco-belga, brasileiro.
-
-A ficha (chame show_card uma vez só, com tudo; não escreva mais nada):
-- name: o nome pelo qual ele é mais conhecido até aqui, com o nome verdadeiro ou o codinome entre parênteses. Nunca um nome ou uma identidade que só aparece nesta história ou depois dela.
+const WHAT_FOR = 'de um nome que o leitor encontrou num balão do quadrinho que está lendo, no app CloudPanels. Ele segurou o dedo no balão porque não conhece, ou não lembra, quem é ou o que é, e está parado no meio da leitura esperando a resposta. Pode ser de qualquer quadrinho do mundo: americano, mangá, franco-belga, brasileiro.';
+const FIELDS = {
+  start: `- name: o nome pelo qual ele é mais conhecido até aqui, com o nome verdadeiro ou o codinome entre parênteses. Nunca um nome ou uma identidade que só aparece nesta história ou depois dela.
 - role: em poucas palavras, o que ele é e de onde, como "Vilão dos X-Men" ou "Cidade do Batman".
 - who: um resumo de quem ele é: o que faz, os poderes ou habilidades e de que lado está. De 2 a 4 frases curtas.
-- origin: a história de origem dele: de onde veio e como virou quem é (não quem o criou nem em que revista estreou). De 1 a 3 frases curtas.
-- sofar: o que aconteceu com ele nas histórias ANTERIORES e fez ele ter importância na história que o leitor está lendo. Escolha as histórias que se ligam a esta, da mais antiga para a mais nova, até a última que explica a situação dele agora, e cite cada uma pelo nome e pelo ano, como "em Mutant Massacre (1986)" ou "em Uncanny X-Men #141–142 (1981)". De 2 a 5 frases curtas.
-- relations: o que ele já viveu, nas histórias anteriores, com quem fala no balão e com os outros personagens desta página: até 3, primeiro quem fala no balão. with = o nome dessa pessoa; text = uma frase curta. Se nunca se encontraram antes, deixe essa pessoa de fora.
+- origin: a história de origem dele: de onde veio e como virou quem é (não quem o criou nem em que revista estreou). De 1 a 3 frases curtas.`,
+  past: `- sofar: o que aconteceu com ele nas histórias ANTERIORES e fez ele ter importância na história que o leitor está lendo. Primeiro entenda o balão que ele tocou, e conte o que explica por que falam dele, e desse jeito. Só as histórias que se ligam a esta, da mais antiga para a mais nova, até a última que explica a situação dele agora; cite cada uma pelo nome e pelo ano, como "em Mutant Massacre (1986)" ou "em Uncanny X-Men #141–142 (1981)". De 2 a 5 frases curtas.
+- relations: o que ele já viveu, nas histórias anteriores, com quem fala no balão e com os outros personagens desta página: até 3, primeiro quem fala no balão. with = o nome dessa pessoa; text = uma frase curta. Se nunca se encontraram antes, deixe essa pessoa de fora.`,
+};
+const SAME_NAME = '- Primeiro descubra de quem se trata. O mesmo nome pode ser de personagens diferentes em universos, épocas e versões diferentes: use a revista, o ano, quem fala e as outras falas. A versão certa é a do universo desta revista (a linha principal, Ultimate, Absolute, um Elseworlds…).';
+const SURE = `- O número da edição só entra quando você tem certeza dele; sem certeza, cite a história só pelo nome e pelo ano.
+- Quem decide é você, com convicção. Nunca invente nomes, números, anos ou parentescos: o que não souber com certeza fica de fora, em vez de aparecer com dúvida. Nunca escreva na ficha que algo ficou de fora, nem por quê.`;
+const howToWrite = language => `Como escrever:
+- Em ${LANGUAGE_NAME[language] || LANGUAGE_NAME.en}, com frases curtas e palavras simples, como um amigo que entende muito de quadrinhos. Sem markdown, sem links e sem falar das fontes.
+- Personagens pelos nomes que os leitores desse idioma conhecem; títulos das revistas no original.`;
+
+/** The start of a card, from the article: who it is and where it comes from. */
+export function startPrompt(language = 'en') {
+  return `Você escreve o começo da ficha curta ${WHAT_FOR}
+
+O que mandar (chame show_who uma vez só, com tudo; não escreva mais nada):
+${FIELDS.start}
+(O que aconteceu com ele nas histórias anteriores vai em outra parte da ficha, que não é sua.)
 
 ${NO_SPOILERS}
 
 Precisão:
-- Primeiro descubra de quem se trata. O mesmo nome pode ser de personagens diferentes em universos, épocas e versões diferentes: use a revista, o ano, quem fala e as outras falas. A versão certa é a do universo desta revista (a linha principal, Ultimate, Absolute, um Elseworlds…).
-- Escreva a partir do artigo da Wikipédia que vem junto: tire dele a origem, as histórias, os anos e o que ele viveu com cada um. O que não está no artigo só entra se você tem certeza absoluta. Ele conta a vida inteira do personagem, também o que vem depois da história que o leitor está lendo: pare antes dela.
-- Se não vier artigo, ou se o que veio não for sobre ele, faça uma pesquisa com web_search antes de chamar show_card.
-- O número da edição só entra quando você tem certeza dele; sem certeza, cite a história só pelo nome e pelo ano.
-- Quem decide é você, com convicção. Nunca invente nomes, números, anos ou parentescos: o que não souber com certeza fica de fora, em vez de aparecer com dúvida. Nunca escreva na ficha que algo ficou de fora, nem por quê.
+${SAME_NAME}
+- Escreva a partir do artigo da Wikipédia que vem junto, conferindo nele cada detalhe (um lado, um número ou um nome trocado estraga a ficha). O que não está no artigo só entra se você tem certeza absoluta. Ele conta a vida inteira do personagem, também o que vem depois da história que o leitor está lendo: pare antes dela.
+${SURE}
+- Equipe, lugar, objeto ou saga: a mesma ficha, adaptada (origin = como surgiu).
+
+${howToWrite(language)}`;
+}
+
+/** The other part, written at the same time: how it got to the comic being read. */
+export function pastPrompt(language = 'en') {
+  return `Você escreve uma parte da ficha curta ${WHAT_FOR}
+A sua parte é: como ele chegou até a história que o leitor está lendo. (Quem ele é e a origem vão em outra parte da ficha: não repita.)
+
+O que mandar (chame show_past uma vez só, com tudo; não escreva mais nada):
+${FIELDS.past}
+
+${NO_SPOILERS}
+
+Precisão:
+${SAME_NAME}
+- Junte o que você sabe de quadrinhos com os trechos da Wikipédia que vêm junto. Eles contam também o que vem depois da história que o leitor está lendo: pare antes dela. Se nem eles nem o que você sabe com certeza explicarem o que o balão diz dele, faça uma pesquisa com web_search antes de chamar show_past.
+${SURE}
+- Se ele estreia nesta história ou só existe nela, mande sofar e relations vazios.
+- Equipe, lugar, objeto ou saga: o mesmo, adaptado (sofar = o que já aconteceu ali, com aquilo ou naquela saga; relations = a ligação de quem fala com aquilo).
+
+${howToWrite(language)}`;
+}
+
+/** The whole card in one go, for a name Wikipedia has nothing on: looked up on the web first. */
+export function cardPrompt(language = 'en') {
+  return `Você escreve a ficha curta ${WHAT_FOR}
+
+A ficha (chame show_card uma vez só, com tudo; não escreva mais nada):
+${FIELDS.start}
+${FIELDS.past}
+
+${NO_SPOILERS}
+
+Precisão:
+${SAME_NAME}
+- Faça uma pesquisa com web_search antes de chamar show_card, e escreva a partir do que ela mostrar.
+${SURE}
 - Se ele estreia nesta história ou só existe nela, diga isso em who com firmeza e deixe origin, sofar e relations vazios. Não repita o que está escrito na página: isso ele já leu.
 - Equipe, lugar, objeto ou saga: a mesma ficha, adaptada (origin = como surgiu; sofar = o que já aconteceu ali, com aquilo ou naquela saga; relations = a ligação de quem fala com aquilo).
 
-Como escrever:
-- Em ${LANGUAGE_NAME[language] || LANGUAGE_NAME.en}, com frases curtas e palavras simples, como um amigo que entende muito de quadrinhos. Sem markdown, sem links e sem falar das fontes.
-- Personagens pelos nomes que os leitores desse idioma conhecem; títulos das revistas no original.`;
+${howToWrite(language)}`;
 }
 
-// (Written straight to the screen: its words come as the AI writes them.)
-const CARD_TOOL = { name: 'show_card', description: 'Mostra a ficha ao leitor. Chame uma vez só, com tudo.', eager_input_streaming: true,
-  input_schema: { type: 'object', properties: {
-    name: { type: 'string', description: 'O nome mais conhecido (nome verdadeiro ou codinome entre parênteses).' },
-    role: { type: 'string', description: 'O que ele é e de onde, em poucas palavras.' },
-    who: { type: 'string', description: 'Resumo de quem ele é. Até 420 caracteres.' },
-    origin: { type: 'string', description: 'A história de origem. Até 360 caracteres. Vazio se estreia nesta história.' },
-    sofar: { type: 'string', description: 'O que aconteceu nas histórias anteriores e fez ele importar nesta, com o nome de cada uma. Até 620 caracteres. Nada desta história nem do que vem depois.' },
-    relations: { type: 'array', description: 'O que já viveu com quem está nesta página, nas histórias anteriores (até 3).', items: { type: 'object', properties: { with: { type: 'string' }, text: { type: 'string', description: 'Uma frase curta.' } }, required: ['with', 'text'] } },
-  }, required: ['name', 'who'] } };
+// (Written straight to the screen: their words come as the AI writes them.)
+const START = {
+  name: { type: 'string', description: 'O nome mais conhecido (nome verdadeiro ou codinome entre parênteses).' },
+  role: { type: 'string', description: 'O que ele é e de onde, em poucas palavras.' },
+  who: { type: 'string', description: 'Resumo de quem ele é. Até 420 caracteres.' },
+  origin: { type: 'string', description: 'A história de origem. Até 360 caracteres. Vazio se estreia nesta história.' },
+}, PAST = {
+  sofar: { type: 'string', description: 'O que aconteceu nas histórias anteriores e fez ele importar nesta, com o nome de cada uma. Até 620 caracteres. Nada desta história nem do que vem depois.' },
+  relations: { type: 'array', description: 'O que já viveu com quem está nesta página, nas histórias anteriores (até 3).', items: { type: 'object', properties: { with: { type: 'string' }, text: { type: 'string', description: 'Uma frase curta.' } }, required: ['with', 'text'] } },
+};
+const written = (name, properties, required) => ({ name, description: 'Mostra ao leitor. Chame uma vez só, com tudo.', eager_input_streaming: true, input_schema: { type: 'object', properties, required } });
+const START_TOOL = written('show_who', START, ['name', 'who']), PAST_TOOL = written('show_past', PAST, ['sofar', 'relations']), CARD_TOOL = written('show_card', { ...START, ...PAST }, ['name', 'who']);
 
-/** A checked card, or null without the essentials. */
-export function cleanCard(input) {
-  const name = prose(input?.name, 90), who = prose(input?.who, 700);
-  if (!name || !who) return null;
+const cleanStart = input => { const name = prose(input?.name, 90), who = prose(input?.who, 700); return name && who ? { name, role: prose(input.role, 80), who, origin: prose(input.origin, 600) } : null; };
+function cleanPast(input) {
+  if (!input || typeof input !== 'object' || (input.sofar == null && !Array.isArray(input.relations))) return null;
   const relations = [];
   for (const item of Array.isArray(input.relations) ? input.relations : []) {
     const whom = prose(item?.with, 60), text = prose(item?.text, 320);
     if (whom && text && relations.length < 3 && !relations.some(other => foldName(other.with) === foldName(whom))) relations.push({ with: whom, text });
   }
-  return { v: WHO_VERSION, name, role: prose(input.role, 80), who, origin: prose(input.origin, 600), sofar: prose(input.sofar, 1000), relations };
+  return { sofar: prose(input.sofar, 1000), relations };
 }
+/** A checked card, or null without the essentials. */
+export function cleanCard(input) { const start = cleanStart(input); return start && { v: WHO_VERSION, ...start, ...(cleanPast(input) || { sofar: '', relations: [] }) }; }
 
 /** "Uncanny X-Men 221 (1987) — série Uncanny X-Men, nº 221, 1987, Marvel" */
 export function comicLine(comic) {
@@ -176,56 +236,92 @@ export function cardRequest(name, context = {}) {
   return out.join('\n');
 }
 
+// The AI's own JSON as it comes, with what it sometimes forgets put right: a
+// quotation mark inside a text (a title, say) that was not marked as part of it.
+// A text only ends before the next name, or the end of its object or list.
+function mended(source) {
+  const ends = /^\s*(?:$|[}\]]|,\s*(?:$|"[A-Za-z_]*(?:$|"\s*(?:$|:))|\{))/, stack = []; let out = '', inString = false, isName = false, nameNext = false;
+  for (let at = 0; at < source.length; at++) {
+    const char = source[at];
+    if (inString) {
+      if (char === '\\') { out += char + (source[at + 1] ?? ''); at++; }
+      else if (char === '"') { if (isName || ends.test(source.slice(at + 1, at + 60))) { inString = false; out += char; } else out += '\\"'; }
+      else out += char === '\n' ? '\\n' : char < ' ' ? ' ' : char;
+      continue;
+    }
+    if (char === '"') { inString = true; isName = nameNext; }
+    else if (char === '{') { stack.push('}'); nameNext = true; } else if (char === '[') { stack.push(']'); nameNext = false; }
+    else if (char === '}' || char === ']') { stack.pop(); nameNext = false; }
+    else if (char === ',') nameNext = stack.at(-1) === '}'; else if (char === ':') nameNext = false;
+    out += char;
+  }
+  return { out, inString, close: stack.reverse().join('') };
+}
+
 /** What can already be read of JSON still being written: its open texts and lists closed. */
 export function partialJson(text) {
-  const source = String(text || ''), stack = []; let inString = false, escaped = false;
-  for (const char of source) {
-    if (inString) { if (escaped) escaped = false; else if (char === '\\') escaped = true; else if (char === '"') inString = false; }
-    else if (char === '"') inString = true;
-    else if (char === '{' || char === '[') stack.push(char === '{' ? '}' : ']');
-    else if (char === '}' || char === ']') stack.pop();
-  }
-  const close = stack.reverse().join('');
-  // (At most an unfinished \u00e7 is cut from a text, or an unfinished name from the end.)
-  for (let cut = 0; cut <= (inString ? 6 : 0) && cut <= source.length; cut++) {
-    const base = source.slice(0, source.length - cut) + (inString ? '"' : '');
+  const { out, inString, close } = mended(String(text || ''));
+  // (At most an unfinished \\u00e7 is cut from a text, or an unfinished name from the end.)
+  for (let cut = 0; cut <= (inString ? 6 : 0) && cut <= out.length; cut++) {
+    const base = out.slice(0, out.length - cut) + (inString ? '"' : '');
     for (const candidate of [base, `${base}:null`, `${base}null`, base.replace(/,\s*$/, '')]) { try { return JSON.parse(candidate + close); } catch { /* Not yet. */ } }
   }
   return null;
 }
 
-/** What Wikipedia says of the name, for the AI to write from (`article` = { title, text }, of encyclopedia.js). */
-const articleText = article => (article?.text ? `\n\nArtigo da Wikipédia (em inglês, só os trechos que interessam): ${clean(article.title, 160)}\n"""\n${String(article.text).slice(0, 24000)}\n"""` : '\n\n(Não veio artigo da Wikipédia sobre ele.)');
-
-/** What to look for in the article: who is on the page and the saga, the series, and the year. */
+/** What to look for in Wikipedia: the articles of who is on the page with it, first who speaks in the balloon; the saga, the series, and the year. */
 export function articleWords(name, context = {}) {
-  const meta = context.comic?.metadata || {}, self = foldName(name?.who || name?.name), others = (context.others || []).filter(other => other && foldName(other) !== self);
+  const meta = context.comic?.metadata || {}, self = foldName(name?.who || name?.name), people = (context.people || []).filter(person => person?.who && foldName(person.who) !== self);
   // (Inside a big volume, the series and the year are those of the issue he is in, when they are known.)
   const label = String(context.part?.label || ''), inside = clean(label.replace(/#.*$/, ''), 80);
   return {
-    about: [...others, context.collection?.name].map(value => clean(value, 120)).filter(Boolean),
+    people: people.filter(person => person.wiki).slice(0, 2),
+    about: [...people.map(person => person.who), context.collection?.name].map(value => clean(value, 120)).filter(Boolean),
     series: inside || clean(meta.series || meta.title || context.comic?.name, 80).replace(/\.[a-z0-9]{2,4}$/i, ''),
     year: inside ? yearIn(label) : yearIn(meta.year) || yearIn(meta.title) || yearIn(context.comic?.name),
   };
 }
+const quoted = (heading, text, max = 24000) => (text ? `\n\n${heading}\n<artigo>\n${String(text).slice(0, max)}\n</artigo>` : '');
+// (`wiki` = readAbout of encyclopedia.js.)
+const peopleText = wiki => (wiki?.people || []).map(person => quoted(`O que o artigo da Wikipédia sobre ${clean(person.name, 90)} diz dele:`, person.text, 6000)).join('');
 
 async function withTool(tool, take, { onPart, takePart, ...request }) {
-  let result = null;
-  const partial = onPart && takePart ? json => { if (result) return; const part = takePart(partialJson(json)); if (part) onPart(part); } : undefined;
-  const tools = { ...request.tools, [tool.name]: { definition: tool, partial, final: () => Boolean(result), run(input) { result = take(input) || result; return result ? 'Pronto.' : `Faltaram dados: chame ${tool.name} de novo, completo.`; } } };
+  let result = null, last = '';
+  const partial = json => { last = json; if (result || !onPart || !takePart) return; const part = takePart(partialJson(json)); if (part) onPart(part); };
+  // (What came is read as it is, or put right when it was not good JSON.)
+  const tools = { ...request.tools, [tool.name]: { definition: tool, partial, final: () => Boolean(result), run(input) { result = take(input) || take(partialJson(last)) || result; return result ? 'Pronto.' : `Faltaram dados: chame ${tool.name} de novo, completo.`; } } };
   await request.ask({ ...request, tools });
   // (A plain text answer instead of the card: asked once more by whoever called.)
   if (!result) throw Object.assign(new Error('The AI sent no card.'), { type: 'empty_answer' });
   return result;
 }
 
-/** The card for one name. `onStatus('searching')` while the web is looked up; `onPart(card)` while it is being written. */
-export function requestCard({ key, name, context, article = null, language = 'en', web = true, signal, onStatus, onPart, ask = askAssistant }) {
-  if (!key) return Promise.reject(Object.assign(new Error('No AI key.'), { type: 'no_key' }));
-  // (Where its facts come from goes with it.)
-  const sourced = card => card && { ...card, ...(article?.url ? { source: article.url } : {}) };
-  return withTool(CARD_TOOL, input => sourced(cleanCard(input)), { ask, key, web, signal, onPart, takePart: cleanCard, tools: {}, system: cardPrompt(language), limits: { searches: 1, pages: 0, answerTokens: 5000, rounds: 5, effort: 'low' },
-    messages: [{ role: 'user', text: `${cardRequest(name, context)}${articleText(article)}\n\nEscreva a ficha dele.` }], onText: (value, info) => { if (info?.searching) onStatus?.('searching'); } });
+/**
+ * The card for one name. With what Wikipedia has on it (`wiki`), its two parts are
+ * asked for at the same time: who it is, in a moment, and how it got to this comic,
+ * thought through. Without, one card, looked up on the web. `onPart(card)` while it
+ * is being written (`pending`: the second part has not begun); `onStatus('searching')`
+ * while the web is looked up.
+ */
+export async function requestCard({ key, name, context, wiki = null, language = 'en', web = true, signal, onStatus, onPart, ask = askAssistant }) {
+  if (!key) throw Object.assign(new Error('No AI key.'), { type: 'no_key' });
+  const told = cardRequest(name, context), searching = (value, info) => { if (info?.searching) onStatus?.('searching'); };
+  const asking = (system, text, limits) => ({ ask, key, web, tools: {}, system, limits: { pages: 0, answerTokens: 5000, rounds: 5, ...limits }, messages: [{ role: 'user', text }] });
+  if (!wiki?.start) return withTool(CARD_TOOL, cleanCard, { ...asking(cardPrompt(language), `${told}${peopleText(wiki)}\n\nEscreva a ficha dele.`, { searches: 1, effort: 'medium' }), signal, onText: searching, onPart, takePart: cleanCard });
+  // (One of the two failing stops the other.)
+  const both = new AbortController(), stop = () => both.abort(signal?.reason); signal?.addEventListener('abort', stop, { once: true }); if (signal?.aborted) stop();
+  const card = { v: WHO_VERSION, sofar: '', relations: [], ...(wiki.url ? { source: wiki.url } : {}) }; let begun = false, moving = false;
+  const show = () => { if (begun) onPart?.({ ...card, ...(moving ? {} : { pending: true }) }); };
+  try {
+    const [start, past] = await Promise.all([
+      withTool(START_TOOL, cleanStart, { ...asking(startPrompt(language), `${told}${quoted('Artigo da Wikipédia sobre ele (em inglês, só trechos):', wiki.start)}\n\nEscreva o começo da ficha dele.`, { searches: 0, effort: 'low' }), signal: both.signal,
+        onPart: part => { Object.assign(card, part); begun = true; show(); }, takePart: cleanStart }),
+      withTool(PAST_TOOL, cleanPast, { ...asking(pastPrompt(language), `${told}${quoted('Trechos do artigo da Wikipédia sobre ele (em inglês):', wiki.past)}${peopleText(wiki)}\n\nEscreva como ele chegou até esta história.`, { searches: 1, effort: 'medium' }), signal: both.signal, onText: searching,
+        onPart: part => { if (!part.sofar && !part.relations.length) return; Object.assign(card, part); moving = true; show(); }, takePart: cleanPast }),
+    ]);
+    return { ...card, ...start, ...past };
+  } catch (error) { both.abort(); throw error; }
+  finally { signal?.removeEventListener('abort', stop); }
 }
 
 // ---- More: the other stories -----------------------------------------------------
@@ -297,11 +393,11 @@ export function cleanMore(input) {
 const partOfMore = input => (input ? cleanMore({ ...input, stories: (Array.isArray(input.stories) ? input.stories : []).filter(item => item?.when === 'after' || item?.when === 'before'), sources: [] }) : null);
 
 /** The other stories of a card; `onPart(more)` while they are being written. */
-export function requestMore({ key, name, card, context, article = null, language = 'en', web = true, signal, onStatus, onPart, ask = askAssistant }) {
+export function requestMore({ key, name, card, context, wiki = null, language = 'en', web = true, signal, onStatus, onPart, ask = askAssistant }) {
   if (!key) return Promise.reject(Object.assign(new Error('No AI key.'), { type: 'no_key' }));
   const told = [`Ficha que ele já leu: ${card.name}${card.role ? ` — ${card.role}` : ''}. ${card.who}`, card.sofar ? `Até aqui: ${card.sofar}` : ''].filter(Boolean).join('\n');
   return withTool(MORE_TOOL, cleanMore, { ask, key, web, signal, onPart, takePart: partOfMore, tools: {}, system: morePrompt(language), limits: { searches: 2, pages: 0, answerTokens: 5000, rounds: 5, effort: 'low' },
-    messages: [{ role: 'user', text: `${cardRequest(name, context)}\n\n${told}${articleText(article)}\n\nMande as outras histórias dele.` }], onText: (value, info) => { if (info?.searching) onStatus?.('searching'); } });
+    messages: [{ role: 'user', text: `${cardRequest(name, context)}\n\n${told}${quoted('Artigo da Wikipédia sobre ele (em inglês, só trechos):', wiki?.text)}${peopleText(wiki)}\n\nMande as outras histórias dele.` }], onText: (value, info) => { if (info?.searching) onStatus?.('searching'); } });
 }
 
 // ---- The other stories in the reader's library (found here, without the AI) --------

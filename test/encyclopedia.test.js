@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { articleFor, findArticle, readArticle, stretches } from '../src/encyclopedia.js';
+import { findArticle, mentions, readAbout, readArticle, stretches } from '../src/encyclopedia.js';
 import { articleWords } from '../src/who-is.js';
 
 const reply = value => new Response(JSON.stringify(value), { status: 200 });
@@ -36,6 +36,9 @@ test('an article for one comic: what is at hand, up to its year, and nothing of 
   assert.ok(text.indexOf('human captain') < text.indexOf('floods Wakanda') && text.indexOf('floods Wakanda') < text.indexOf('In New Avengers he tells'), 'in the article’s order');
   // The comic is that other version’s: then it counts.
   assert.match(stretches({ title: 'Namor', text: NAMOR }, { about: [], name: 'Namor', series: 'Ultimate Fantastic Four', year: 2005, limit: 4200 }), /he is a prisoner whom/);
+  // In two parts: how it begins, and what leads to the comic.
+  const about = { about: ['Black Panther'], name: 'Namor', series: 'New Avengers', year: 2015 }, start = stretches({ title: 'Namor', text: NAMOR }, { ...about, part: 'start', limit: 2000 }), past = stretches({ title: 'Namor', text: NAMOR }, { ...about, part: 'past', limit: 1100 });
+  assert.match(start, /son of a human captain/); assert.doesNotMatch(start, /floods Wakanda/); assert.match(past, /floods Wakanda[^]*In New Avengers he tells/); assert.doesNotMatch(past, /son of a human captain/);
   // A short one comes whole.
   assert.equal(stretches({ title: 'X', text: 'One.\n== Life ==\nTwo.\n== References ==\nThree.' }, {}), 'One.\n== Life ==\nTwo.'); assert.equal(stretches(null), '');
 });
@@ -43,6 +46,14 @@ test('someone in a list: only their part of it', () => {
   const list = ['A list.', '== Straw Hats ==', '=== Luffy ===', 'He wants to be king.', '== Emperors ==', '=== Shanks ===', 'He gave Luffy the hat.', 'He lost an arm.', '=== Kaido ===', 'A beast.'].join('\n');
   assert.equal(stretches({ title: 'List of One Piece characters', text: list }, { about: ['Luffy'], name: 'Shanks' }), '== Shanks ==\nHe gave Luffy the hat.\nHe lost an arm.');
   assert.equal(stretches({ title: 'List of One Piece characters', section: 'Kaido', text: list }, { name: 'Kaidou' }), '== Kaido ==\nA beast.');
+});
+
+test('what someone else’s article says of the name: only those paragraphs, up to the comic’s year', () => {
+  const panther = ['The Black Panther is a king.', '== Fictional character biography ==', long('He rules Wakanda.'), long('In Avengers vs. X-Men (2012), Namor floods Wakanda.'), long('He swears to kill Namor when it is over.'), long('In 2019 he meets Namor at the bottom of the sea.'), '== In other media ==', long('Namor attacks Wakanda in the film.')].join('\n');
+  const text = mentions({ title: 'Black Panther (character)', text: panther }, { name: 'Namor (Namor the Sub-Mariner)', year: 2015 });
+  assert.match(text, /^== Fictional character biography ==\nIn Avengers vs\. X-Men \(2012\), Namor floods[^]*He swears to kill Namor/); assert.doesNotMatch(text, /rules Wakanda|bottom of the sea|film/);
+  assert.match(mentions({ title: 'P', text: panther }, { name: 'Namor', year: 2015, limit: 400 }), /2012/, 'little room: the years just before the comic first');
+  assert.equal(mentions({ title: 'P', text: panther }, { name: 'Magneto' }), ''); assert.equal(mentions(null, { name: 'Namor' }), '');
 });
 
 test('asked of Wikipedia: by its title, the page a shortcut leads to; never a page of meanings', async () => {
@@ -60,20 +71,26 @@ test('found by searching: its own article or a list with it in, never just anyth
   assert.equal(await find('Winter Soldier', ['Captain America: The Winter Soldier']), null); assert.equal(await find('Tessa Quill', ['Neon Genesis']), null); assert.equal(await find('', ['Namor']), null);
 });
 
-test('the article for a name: kept for the session; none, busy or late is no trouble', async () => {
-  const site = wiki({ pages: { Namor: NAMOR }, found: [] }), kept = new Map(), name = { name: 'Namor', who: 'Namor (Namor McKenzie)', wiki: 'Namor' };
-  const article = await articleFor({ name, about: ['Black Panther'], series: 'New Avengers', year: 2015, kept, fetchImpl: site.fetchImpl });
-  assert.equal(article.title, 'Namor'); assert.match(article.text, /floods Wakanda/); assert.equal(article.url, 'https://en.wikipedia.org/wiki/Namor');
-  await articleFor({ name, about: [], kept, fetchImpl: site.fetchImpl }); assert.equal(site.asked.length, 1, 'not asked again');
-  assert.equal(await articleFor({ name: { name: 'Tessa Quill' }, series: 'Neon Harbor', fetchImpl: site.fetchImpl }), null); assert.match(site.asked.at(-1).search, /^Tessa Quill Neon Harbor comics$/);
-  assert.equal(await articleFor({ name, fetchImpl: async () => new Response('', { status: 429 }) }), null);
+test('what there is on a name: its article and what the one speaking’s says of it; none, busy or late is no trouble', async () => {
+  const site = wiki({ pages: { Namor: NAMOR, 'Black Panther (character)': `A king.\n${long('Namor flooded his country in 2012.')}` }, found: [] }), kept = new Map(), name = { name: 'Namor', who: 'Namor (Namor McKenzie)', wiki: 'Namor' };
+  const people = [{ name: 'T’Challa', who: 'Black Panther (T’Challa)', wiki: 'Black Panther (character)' }, { who: 'Nobody', wiki: 'Nobody' }], asked = { name, people, about: ['Black Panther (T’Challa)'], series: 'New Avengers', year: 2015, kept, fetchImpl: site.fetchImpl };
+  const found = await readAbout(asked);
+  assert.equal(found.title, 'Namor'); assert.equal(found.url, 'https://en.wikipedia.org/wiki/Namor'); assert.match(found.start, /son of a human captain/); assert.match(found.past, /floods Wakanda/); assert.match(found.text, /floods Wakanda/);
+  assert.equal(found.people.length, 1); assert.equal(found.people[0].name, 'Black Panther (T’Challa)'); assert.match(found.people[0].text, /^Namor flooded his country in 2012/);
+  const times = site.asked.length; await readAbout(asked); assert.equal(site.asked.length, times, 'the same articles are not asked for again');
+  assert.equal(await readAbout({ name: { name: 'Tessa Quill' }, series: 'Neon Harbor', fetchImpl: site.fetchImpl }), null); assert.match(site.asked.at(-1).search, /^Tessa Quill Neon Harbor comics$/);
+  assert.equal(await readAbout({ name, fetchImpl: async () => new Response('', { status: 429 }) }), null);
   const waiting = (url, { signal }) => new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
-  assert.equal(await articleFor({ name, fetchImpl: waiting, ms: 20 }), null, 'too late: written without it');
-  const controller = new AbortController(); setTimeout(() => controller.abort(), 10); await assert.rejects(articleFor({ name, fetchImpl: waiting, signal: controller.signal }));
+  assert.equal(await readAbout({ name, fetchImpl: waiting, ms: 20 }), null, 'too late: written without it');
+  const controller = new AbortController(); setTimeout(() => controller.abort(), 10); await assert.rejects(readAbout({ name, fetchImpl: waiting, signal: controller.signal }));
+  // What did not come is asked for again the next time.
+  const later = new Map(); assert.equal(await readAbout({ name, kept: later, fetchImpl: async () => new Response('', { status: 503 }) }), null); assert.equal((await readAbout({ name, kept: later, fetchImpl: site.fetchImpl })).title, 'Namor');
 });
-test('what to look for in it: who is on the page, the saga, the series and the year', () => {
+test('what to look for: who is on the page, first in the balloon; the saga, the series and the year', () => {
   const comic = { name: 'New Avengers 33 (2015).cbr', metadata: { title: 'New Avengers 33 (2015)', series: 'New Avengers', year: '2015' } };
-  assert.deepEqual(articleWords({ name: 'Namor', who: 'Namor' }, { comic, others: ['Namor', 'Black Panther (T’Challa)'], collection: { name: 'Time Runs Out' } }), { about: ['Black Panther (T’Challa)', 'Time Runs Out'], series: 'New Avengers', year: 2015 });
-  assert.deepEqual(articleWords({ name: 'X' }, { comic: { name: 'X-Men Omnibus (2011).cbr', metadata: {} }, part: { label: 'Uncanny X-Men #141 (1981)' } }), { about: [], series: 'Uncanny X-Men', year: 1981 });
-  assert.deepEqual(articleWords({ name: 'X' }, { comic: { name: 'X-Men Omnibus (2011).cbr', metadata: {} } }), { about: [], series: 'X-Men Omnibus (2011)', year: 2011 });
+  const people = [{ name: 'Black Panther', who: 'Black Panther (T’Challa)', wiki: 'Black Panther (character)' }, { name: 'Namor', who: 'Namor' }, { name: 'Reed', who: 'Mister Fantastic', wiki: 'Mister Fantastic' }, { name: 'Old man', who: 'Old man' }, { name: 'Beast', who: 'Beast', wiki: 'Beast (Marvel Comics)' }];
+  const words = articleWords({ name: 'Namor', who: 'Namor' }, { comic, people, collection: { name: 'Time Runs Out' } });
+  assert.deepEqual(words.people.map(person => person.wiki), ['Black Panther (character)', 'Mister Fantastic']); assert.deepEqual(words.about, ['Black Panther (T’Challa)', 'Mister Fantastic', 'Old man', 'Beast', 'Time Runs Out']); assert.deepEqual([words.series, words.year], ['New Avengers', 2015]);
+  const volume = articleWords({ name: 'X' }, { comic: { name: 'X-Men Omnibus (2011).cbr', metadata: {} }, part: { label: 'Uncanny X-Men #141 (1981)' } }); assert.deepEqual([volume.series, volume.year], ['Uncanny X-Men', 1981]);
+  const plain = articleWords({ name: 'X' }, { comic: { name: 'X-Men Omnibus (2011).cbr', metadata: {} } }); assert.deepEqual([plain.series, plain.year, plain.people, plain.about], ['X-Men Omnibus (2011)', 2011, [], []]);
 });

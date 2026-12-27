@@ -69,14 +69,44 @@ function paragraphs(text) {
 }
 
 /**
- * What to read of an article for one comic: the opening, the start of the life
- * story, and the paragraphs that speak of what is at hand (`about`: the people on
- * the page, the series, the saga) or of the years just before it, without those
- * about later years, nor other versions of the character unless the comic is
- * theirs (`series`). In the article's order, "[…]" where something was left out.
+ * What to read of an article for one comic. `part`: 'start' (the opening, how the
+ * life story begins, the powers), 'past' (the paragraphs that speak of what is at
+ * hand — `about`: the people on the page and the saga, `series` — or of the years
+ * just before it), or 'all'. Never what is only about later years, nor other
+ * versions of the character unless the comic is theirs. In the article's order,
+ * "[…]" where something was left out.
  */
-export function stretches(article, { about = [], name = '', series = '', year = 0, limit = 13000 } = {}) {
-  let list = paragraphs(article?.text); if (!list.length) return '';
+export function stretches(article, { part = 'all', about = [], name = '', series = '', year = 0, limit = 13000 } = {}) {
+  const found = sort(article, { about, name, series, year }); if (!found.length) return '';
+  const open = found.filter(entry => !entry.out), life = open.filter(entry => entry.life), keep = new Set(); let used = 0;
+  const take = entry => { if (!entry || keep.has(entry) || used + entry.item.text.length > limit) return; keep.add(entry); used += entry.item.text.length + 1; };
+  if (open.reduce((sum, entry) => sum + entry.item.text.length + 1, 0) <= limit) open.forEach(take);
+  else {
+    const opening = open.filter(entry => !entry.item.path.length);
+    if (part === 'start') [...opening.slice(0, 2), ...life.slice(0, 4), open.find(entry => entry.item.path.some(heading => /powers|abilities|skills|poderes|habilidades/.test(heading)))].forEach(take);
+    else {
+      if (part === 'all') [opening[0], ...life.slice(0, 3)].forEach(take);
+      const score = entry => entry.hits * 2 + entry.near + (entry.life ? 1.5 : 0);
+      for (const entry of open.filter(one => one.hits || one.near).sort((a, b) => score(b) - score(a) || b.order - a.order)) take(entry);
+      // Room left: the life story as it goes, then the rest.
+      [...life, ...open].forEach(take);
+    }
+  }
+  return laidOut(found.filter(entry => keep.has(entry)));
+}
+
+/** What an article (someone else's) says of `name`: the paragraphs that speak of them, the latest first when there are too many. */
+export function mentions(article, { name = '', series = '', year = 0, limit = 4000 } = {}) {
+  const wanted = namesIn(name); let used = 0; if (!wanted.length) return '';
+  const speaking = sort(article, { series, year }).filter(entry => !entry.out && wanted.some(one => ` ${fold(entry.item.text)} `.includes(` ${one} `)));
+  const near = [...speaking].sort((a, b) => b.near - a.near || Number(b.life) - Number(a.life) || b.order - a.order);
+  const keep = new Set(near.filter(entry => (used + entry.item.text.length <= limit ? (used += entry.item.text.length + 1) : 0)));
+  return laidOut(speaking.filter(entry => keep.has(entry)));
+}
+
+// Each paragraph with what it is good for, for this comic.
+function sort(article, { about = [], name = '', series = '', year = 0 }) {
+  let list = paragraphs(article?.text); if (!list.length) return [];
   const own = new Set([fold(article.section), ...namesIn(name)].filter(Boolean));
   // One section of a list ("List of One Piece characters" -> "Shanks").
   const sections = list.filter(item => item.path.some(heading => own.has(heading)));
@@ -84,24 +114,15 @@ export function stretches(article, { about = [], name = '', series = '', year = 
   // (Paragraphs, or whole parts such as "2010s", only about years after the comic.)
   const yearsOf = item => [...item.path.flatMap(heading => (heading.match(/\b(?:19|20)\d0s\b/g) || []).map(decade => parseInt(decade, 10))), ...(item.text.match(/\b(?:19|20)\d\d\b/g) || []).map(Number)];
   const words = [...new Set([...about, series].flatMap(namesIn))].filter(word => !own.has(word)), theirs = fold(series);
-  const marked = list.map((item, order) => {
+  return list.map((item, order) => {
     const years = year ? yearsOf(item) : [], body = ` ${fold(item.text)} `;
     const elsewhere = item.path.some(heading => /other versions?|alternate|alternative|outras versoes|otras versiones/.test(heading)) && !(theirs && `${item.path.join(' ')} ${body}`.includes(theirs));
     return { item, order, life: item.path.some(isLife), out: elsewhere || (years.length > 0 && years.every(value => value > year + 1)), near: Math.min(3, years.filter(value => value <= year && value >= year - 5).length), hits: words.filter(word => body.includes(` ${word} `)).length };
   });
-  const open = marked.filter(entry => !entry.out), keep = new Set(); let used = 0;
-  const take = entry => { if (!entry || keep.has(entry) || used + entry.item.text.length > limit) return; keep.add(entry); used += entry.item.text.length + 1; };
-  if (open.reduce((sum, entry) => sum + entry.item.text.length + 1, 0) <= limit) open.forEach(take);
-  else {
-    const life = open.filter(entry => entry.life);
-    [open.find(entry => !entry.item.path.length), ...life.slice(0, 3)].forEach(take);
-    const score = entry => entry.hits * 2 + entry.near + (entry.life ? 1.5 : 0);
-    for (const entry of open.filter(one => one.hits || one.near).sort((a, b) => score(b) - score(a) || b.order - a.order)) take(entry);
-    // Room left: the life story as it goes, then the rest.
-    [...life, ...open].forEach(take);
-  }
+}
+function laidOut(entries) {
   const out = []; let last = -1, heading = null;
-  for (const { item } of marked.filter(entry => keep.has(entry))) {
+  for (const { item } of entries) {
     if (last >= 0 && item.at !== last + 1) out.push('[…]');
     if (item.heading !== heading) { heading = item.heading; if (heading) out.push(`== ${heading} ==`); }
     out.push(item.text); last = item.at;
@@ -110,25 +131,29 @@ export function stretches(article, { about = [], name = '', series = '', year = 
 }
 
 /**
- * The article for one name, cut for the comic being read: { title, url, text }.
- * Null when there is none, or it does not come in time: the card is then written
- * without it. `kept` keeps the articles of this session.
+ * What Wikipedia has for one name's card, cut for the comic being read:
+ * { title, url, start, past, text, people: [{ name, text }] } — how the story of
+ * the name begins, the part that leads to this comic, both together, and what the
+ * articles of `people` (who is speaking to or of them) say of the name. Null when
+ * there is nothing, or it does not come in time: the card is then written without
+ * it. `kept` keeps the articles of this session.
  */
-export async function articleFor({ name, about = [], series = '', year = 0, kept = new Map(), signal, ms = 7000, fetchImpl = globalThis.fetch?.bind(globalThis) }) {
-  const wanted = String(name?.wiki || '').trim(), who = String(name?.who || name?.name || '').trim(), key = fold(wanted || who);
-  if (!key) return null;
-  const controller = new AbortController(), stop = () => controller.abort(), timer = setTimeout(stop, ms);
+export async function readAbout({ name, people = [], about = [], series = '', year = 0, kept = new Map(), signal, ms = 7000, fetchImpl = globalThis.fetch?.bind(globalThis) }) {
+  const who = String(name?.who || name?.name || '').trim(); if (!fold(who)) return null;
+  const controller = new AbortController(), stop = () => controller.abort(), timer = setTimeout(stop, ms), options = { signal: controller.signal, fetchImpl };
   signal?.addEventListener('abort', stop, { once: true });
+  // (Each article once; one that is not there, or that did not come, is not looked for again right away.)
+  const fetched = async (item, search) => {
+    const wanted = String(item?.wiki || '').trim(), key = fold(wanted || item?.who || item?.name); if (!key) return null;
+    if (!kept.has(key)) { kept.set(key, (async () => (wanted && await readArticle(wanted, options)) || (search ? await findArticle(item.who || item.name, series, options) : null))()); if (kept.size > 30) kept.delete(kept.keys().next().value); }
+    try { return await kept.get(key); } catch { kept.delete(key); return null; }
+  };
   try {
-    let article = kept.get(key);
-    if (!article) {
-      const options = { signal: controller.signal, fetchImpl };
-      article = (wanted && await readArticle(wanted, options)) || await findArticle(who, series, options);
-      if (!article) return null;
-      kept.set(key, article); if (kept.size > 24) kept.delete(kept.keys().next().value);
-    }
-    const text = stretches(article, { about, name: who, series, year });
-    return text ? { title: article.title, url: article.url, text } : null;
-  } catch (error) { if (signal?.aborted) throw error; return null; }
-  finally { clearTimeout(timer); signal?.removeEventListener('abort', stop); }
+    const [article, ...others] = await Promise.all([fetched(name, true), ...people.slice(0, 2).map(person => fetched(person, false))]);
+    if (signal?.aborted) throw signal.reason || new DOMException('Stopped.', 'AbortError');
+    const cut = (part, limit) => (article ? stretches(article, { part, about, name: who, series, year, limit }) : '');
+    const said = others.map((other, at) => ({ name: String(people[at].who || people[at].name), text: other && other.title !== article?.title ? mentions(other, { name: article ? `${who}/${plainTitle(article.title)}` : who, series, year }) : '' })).filter(item => item.text);
+    const start = cut('start', 5000);
+    return start || said.length ? { title: article?.title || '', url: article?.url || '', start, past: cut('past', 9000), text: cut('all', 13000), people: said } : null;
+  } finally { clearTimeout(timer); signal?.removeEventListener('abort', stop); }
 }

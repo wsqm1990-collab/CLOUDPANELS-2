@@ -21,8 +21,8 @@ import { createBackgroundListening, backgroundListeningSupported } from './backg
 import { noteAloud, listeningBeat } from './aloud-log.js';
 import { createLockScreen } from './lock-screen.js';
 import { assistantStore, friendlyError } from './assistant.js';
-import { articleFor } from './encyclopedia.js';
-import { WHO_VERSION, articleWords, cardAsChat, comicLine, namesAt, placeStories, requestCard, requestMore, requestNames, whoKey } from './who-is.js';
+import { readAbout } from './encyclopedia.js';
+import { WHO_VERSION, articleWords, cardAsChat, comicLine, namesAt, peopleOn, placeStories, requestCard, requestMore, requestNames, whoKey } from './who-is.js';
 import { WHO_WORDS, createWhoCard } from './who-card.js';
 import { rubberBand, inverseRubberBand, releaseVelocity, lockAxis, decidePageTurn, turnDuration, stepScroll, neighbourGeometry, entryEdge, stripDrag, sideDragAction, sideStep } from './reader-gestures.js';
 
@@ -2721,7 +2721,7 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
     const where = whereNow({ script, hits });
     try {
       const all = await pageNames(pageId, script), names = namesAt(all, script.lines, hits.map(hit => hit.index)), context = await where;
-      context.others = [...new Set([...Object.values(all.speakers), ...all.lines.flat()].map(item => item.who))];
+      context.people = peopleOn(all, script.lines, context.touched);
       if (mine !== translation.token || !box.isConnected) return;
       if (!names.length) { if (translationCard.childElementCount > 1) box.remove(); else title.textContent = words.none; return; }
       title.textContent = words.title;
@@ -2762,14 +2762,14 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
     return { name, context, language: into, key: whoKey({ comic: context.comic, name, language: into, part: context.part, page: context.page, pageCount: context.pageCount }), web: assistantStore.options.web !== false };
   }
   // What Wikipedia says of the name (the same article serves its card and its other stories).
-  const readAbout = ({ name, context, web }, signal) => (web ? articleFor({ name, ...articleWords(name, context), kept: whoState.articles, signal }) : null);
+  const wikiOn = ({ name, context, web }, signal) => (web ? readAbout({ name, ...articleWords(name, context), kept: whoState.articles, signal }) : null);
   function openWho(index) {
     if (!whoState.names[index] || !whoState.context) return;
     hideTranslation(); keepAwake.activity();
     const mine = ++whoState.token; whoState.active = index; whoState.card = whoState.more = null;
     whoCard.open(whoState.names, index);
     const about = whoAbout(), speaker = about.context.lines[about.context.touched[0]]?.speaker || '';
-    whoPart(about.key, 'card', async live => requestCard({ ...about, ...live, article: await readAbout(about, live.signal), key: assistantStore.key }), card => whoCard.show(card, { speaker, writing: true })).then(card => {
+    whoPart(about.key, 'card', async live => requestCard({ ...about, ...live, wiki: await wikiOn(about, live.signal), key: assistantStore.key }), card => whoCard.show(card, { speaker, writing: true })).then(card => {
       if (mine !== whoState.token) return;
       whoState.card = card; whoCard.show(card, { speaker });
     }, error => { whoTrouble('card', error); if (mine === whoState.token) whoCard.fail(whoFailed(error)); });
@@ -2780,7 +2780,7 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
     // The stories he has open from here: found in the library each time, as it is now.
     let index = null; const placed = more => { try { index ||= whoIndex?.() || null; return index ? placeStories(more, index, about.context.comic.id) : more; } catch { return more; } };
     try {
-      const found = await whoPart(about.key, 'more', async live => requestMore({ ...about, ...live, card, article: await readAbout(about, live.signal), key: assistantStore.key }), more => whoCard.showMore(placed(more), { writing: true }));
+      const found = await whoPart(about.key, 'more', async live => requestMore({ ...about, ...live, card, wiki: await wikiOn(about, live.signal), key: assistantStore.key }), more => whoCard.showMore(placed(more), { writing: true }));
       if (mine !== whoState.token) return;
       whoState.more = found; whoCard.showMore(placed(found));
     } catch (error) { whoTrouble('more', error); if (mine === whoState.token) whoCard.fail(whoFailed(error), 'more'); }

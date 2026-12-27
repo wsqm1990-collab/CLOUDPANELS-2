@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cardAsChat, cardPrompt, cardRequest, cleanCard, cleanMore, comicLine, findStory, morePrompt, namesAt, namesPrompt, namesRequest, parseNames, partialJson, placeStories, relationsFor, requestCard, requestMore, requestNames, whoKey } from '../src/who-is.js';
+import { cardAsChat, cardPrompt, cardRequest, cleanCard, cleanMore, comicLine, findStory, morePrompt, namesAt, namesPrompt, namesRequest, parseNames, partialJson, pastPrompt, peopleOn, placeStories, relationsFor, requestCard, requestMore, requestNames, startPrompt, whoKey } from '../src/who-is.js';
 import { askAssistant, buildLibraryIndex } from '../src/assistant.js';
 import { parseMetadata } from '../src/store.js';
 import { WHO_WORDS } from '../src/who-card.js';
@@ -55,8 +55,8 @@ test('what the AI is told: the comic, the place in it, the reading order and the
 });
 
 test('the rules: who, origin and the earlier stories; never the story being read nor what comes after', () => {
-  const card = cardPrompt('pt-BR'), more = morePrompt('en');
-  for (const prompt of [card, more]) {
+  const card = cardPrompt('pt-BR'), more = morePrompt('en'), start = startPrompt('pt-BR'), past = pastPrompt('pt-BR');
+  for (const prompt of [card, more, start, past]) {
     assert.match(prompt, /Não conte o papel dele na história que o leitor está lendo, nem nada do que acontece nela/);
     assert.match(prompt, /Não conte nada do que vem depois dela/); assert.match(prompt, /não conte e nem dê a entender que existe um segredo/); assert.match(prompt, /Nunca invente/);
   }
@@ -64,6 +64,8 @@ test('the rules: who, origin and the earlier stories; never the story being read
   assert.match(card, /origin: a história de origem/); assert.match(card, /primeiro quem fala no balão/); assert.match(card, /Em português do Brasil/);
   assert.match(card, /Nunca um nome ou uma identidade que só aparece nesta história ou depois dela/); assert.match(namesPrompt(), /only comes out in this comic or in a later one, who is just the name as written, with no hint/);
   assert.match(more, /Nas que vêm depois, sem note/); assert.match(more, /em inglês \(English\)/);
+  // The two parts of a card: each asks for its own.
+  assert.match(start, /origin: a história de origem/); assert.doesNotMatch(start, /sofar:/); assert.match(past, /conte o que explica por que falam dele/); assert.doesNotMatch(past, /- who:/);
   // The card has no place for the role in this story.
   assert.deepEqual(Object.keys(cleanCard({ name: 'A', who: 'B', here: 'what happens here' })), ['v', 'name', 'role', 'who', 'origin', 'sofar', 'relations']);
 });
@@ -140,6 +142,11 @@ test('a story in a collected edition: by its name, never by a look-alike', () =>
 test('what can be read of an answer still being written', () => {
   const whole = { name: 'Moira "X" ção', role: 'a\\b', who: 'linha\nnova é', relations: [{ with: 'A', text: 'b' }, { with: 'C', text: 'd' }] }, text = JSON.stringify(whole);
   for (let at = 1; at <= text.length; at++) assert.ok(partialJson(text.slice(0, at)), `at ${at}`);
+  // A title’s quotation marks not marked as part of the text: it reads on.
+  const broken = '{"name":"Jason Todd","sofar":"Em "A Death in the Family", de 1988, o Coringa o matou. "Foi culpa minha", disse Batman: "nunca mais".","relations":[{"with":"Alfred "Penny" Pennyworth","text":"Cuidou dele."},{"with":"Batman","text":"O adotou em "Batman" #408."}]}';
+  assert.deepEqual(partialJson(broken), { name: 'Jason Todd', sofar: 'Em "A Death in the Family", de 1988, o Coringa o matou. "Foi culpa minha", disse Batman: "nunca mais".', relations: [{ with: 'Alfred "Penny" Pennyworth', text: 'Cuidou dele.' }, { with: 'Batman', text: 'O adotou em "Batman" #408.' }] });
+  for (let at = 1; at <= broken.length; at++) assert.ok(partialJson(broken.slice(0, at)), `broken at ${at}: ${broken.slice(0, at).slice(-30)}`);
+  assert.equal(partialJson('{"who":"uma\nlinha"}').who, 'uma\nlinha');
   assert.deepEqual(partialJson(text), whole); assert.equal(partialJson('{"a":"caf\\u00e').a, 'caf'); assert.equal(partialJson(''), null); assert.equal(partialJson('nothing'), null);
 });
 
@@ -170,18 +177,41 @@ const stream = (...blocks) => {
 };
 const answering = (...answers) => { const sent = []; const fetchImpl = async (url, init) => { sent.push(JSON.parse(init.body)); return answers.shift()(); }; return { sent, ask: request => askAssistant({ ...request, fetchImpl }) }; };
 
-test('the card ends the answer by itself: one quick request, shown while it is written', async () => {
-  const written = { name: 'Mister Sinister', role: 'Vilão', who: 'Um geneticista.', origin: 'Londres, 1859.', sofar: 'Antes…', relations: [{ with: 'Cyclops', text: 'O observa.' }] };
-  const ai = answering(() => stream({ tool: 'show_card', input: written })), parts = [];
+test('who is on the page, for their articles: first who speaks in the balloon touched, then who is mentioned in it', () => {
+  const names = parseNames(JSON.stringify({ names: [{ line: 1, name: 'Chuck', who: 'Professor X (Charles Xavier)', wiki: 'Professor X' }, { line: 1, name: 'Sinister', who: 'Mister Sinister' }, { line: 4, name: 'Genosha', who: 'Genosha', kind: 'place', wiki: 'Genosha' }], speakers: [{ name: 'Cyclops', who: 'Cyclops (Scott Summers)', wiki: 'Cyclops (Marvel Comics)' }] }), lines);
+  assert.deepEqual(names.lines[0], [{ name: 'Chuck', who: 'Professor X (Charles Xavier)', kind: 'other', wiki: 'Professor X' }, { name: 'Sinister', who: 'Mister Sinister', kind: 'other' }]);
+  assert.deepEqual(peopleOn(names, lines, [0]).map(person => person.name), ['Cyclops', 'Chuck', 'Sinister', 'Genosha']); assert.deepEqual(peopleOn(names, lines, [3]).map(person => person.name), ['Genosha', 'Cyclops', 'Chuck', 'Sinister']);
+  assert.equal(peopleOn(names, lines, [0])[0].wiki, 'Cyclops (Marvel Comics)'); assert.deepEqual(peopleOn(null, lines, [0]), []);
+});
+
+const WIKI = { title: 'Mister Sinister', url: 'https://en.wikipedia.org/wiki/Mister_Sinister', start: 'Nathaniel Essex was a scientist.', past: 'He sends the Marauders.', text: 'All of it.', people: [{ name: 'Cyclops (Scott Summers)', text: 'Sinister watched the boy.' }] };
+test('the card from Wikipedia: its two parts at the same time, shown while they are written', async () => {
+  const sent = [], parts = [], fetchImpl = async (url, init) => {
+    const body = JSON.parse(init.body), tool = body.tools[0].name; sent.push(body);
+    return stream(tool === 'show_who' ? { tool, input: { name: 'Mister Sinister', role: 'Vilão', who: 'Um geneticista.', origin: 'Londres, 1859.' } } : { tool, input: { sofar: 'Em Mutant Massacre (1986)…', relations: [{ with: 'Cyclops', text: 'O observa.' }] } });
+  };
+  const card = await requestCard({ key: 'k', name: { name: 'Sinister' }, context: { comic, lines, touched: [0] }, wiki: WIKI, language: 'pt-BR', ask: request => askAssistant({ ...request, fetchImpl }), onPart: part => parts.push(part) });
+  assert.deepEqual(card, { v: 1, sofar: 'Em Mutant Massacre (1986)…', relations: [{ with: 'Cyclops', text: 'O observa.' }], source: WIKI.url, name: 'Mister Sinister', role: 'Vilão', who: 'Um geneticista.', origin: 'Londres, 1859.' });
+  assert.equal(sent.length, 2); const [start, past] = ['show_who', 'show_past'].map(name => sent.find(body => body.tools[0].name === name)), said = body => body.messages[0].content[0].text;
+  assert.deepEqual(start.tools.map(tool => tool.name), ['show_who'], 'who it is: no web'); assert.deepEqual(past.tools.map(tool => tool.name), ['show_past', 'web_search']); assert.equal(past.tools[1].max_uses, 1); assert.ok(sent.every(body => body.tools[0].eager_input_streaming));
+  assert.deepEqual([start.output_config.effort, past.output_config.effort], ['low', 'medium']);
+  assert.match(said(start), /<artigo>\nNathaniel Essex was a scientist\.\n<\/artigo>\n\nEscreva o começo da ficha dele\.$/); assert.doesNotMatch(said(start), /Marauders/);
+  assert.match(said(past), /He sends the Marauders\.[^]*O que o artigo da Wikipédia sobre Cyclops \(Scott Summers\) diz dele:\n<artigo>\nSinister watched the boy\./);
+  // Its words as they came: nothing before there is something to read; the second part marked as still to come.
+  assert.ok(parts.length > 8); assert.ok(parts.every(part => part.name === 'Mister Sinister' && part.who)); assert.equal(parts[0].pending, true); assert.equal(parts.at(-1).pending, undefined);
+  assert.ok(parts.filter(part => part.pending).every(part => !part.sofar));
+});
+test('one part failing stops the card; a name Wikipedia has nothing on is looked up on the web in one go', async () => {
+  let stopped = 0;
+  const fetchImpl = (url, init) => (JSON.parse(init.body).tools[0].name === 'show_who' ? new Promise((resolve, reject) => init.signal.addEventListener('abort', () => { stopped++; reject(init.signal.reason); })) : Promise.resolve(new Response(JSON.stringify({ error: { type: 'overloaded_error', message: 'Overloaded' } }), { status: 529 })));
+  await assert.rejects(requestCard({ key: 'k', name: { name: 'X' }, context: { comic, lines, touched: [] }, wiki: WIKI, ask: request => askAssistant({ ...request, fetchImpl }) }), { status: 529 }); assert.equal(stopped, 1);
+  const input = { name: 'Mister Sinister', role: 'Vilão', who: 'Um geneticista.', origin: 'Londres, 1859.', sofar: 'Antes…', relations: [{ with: 'Cyclops', text: 'O observa.' }] };
+  const ai = answering(() => stream({ tool: 'show_card', input })), parts = [];
   const card = await requestCard({ key: 'k', name: { name: 'Sinister' }, context: { comic, lines, touched: [0] }, language: 'pt-BR', ask: ai.ask, onPart: part => parts.push(part) });
-  assert.equal(card.name, 'Mister Sinister'); assert.equal(ai.sent.length, 1);
+  assert.equal(card.name, 'Mister Sinister'); assert.equal(card.source, undefined); assert.equal(ai.sent.length, 1);
   const body = ai.sent[0], tools = Object.fromEntries(body.tools.map(tool => [tool.name, tool]));
-  assert.deepEqual(Object.keys(tools).sort(), ['show_card', 'web_search'], 'one search at most, and no whole pages'); assert.equal(tools.web_search.max_uses, 1); assert.equal(tools.show_card.eager_input_streaming, true);
-  assert.equal(body.max_tokens, 5000); assert.deepEqual(body.output_config, { effort: 'low' });
-  assert.match(body.messages[0].content[0]?.text || body.messages[0].content, /Escreva a ficha dele\.$/);
-  // Its words as they came: nothing before there is something to read, then a little more each time.
-  assert.ok(parts.length > 8); assert.equal(parts[0].name, 'Mister Sinister'); assert.ok(parts[0].who && 'Um geneticista.'.startsWith(parts[0].who)); assert.equal(parts[0].origin, '');
-  assert.ok(parts.every((part, at) => !at || part.sofar.length >= parts[at - 1].sofar.length)); assert.deepEqual(parts.at(-1), card);
+  assert.deepEqual(Object.keys(tools).sort(), ['show_card', 'web_search'], 'one search at most, and no whole pages'); assert.equal(tools.web_search.max_uses, 1); assert.equal(body.max_tokens, 5000);
+  assert.match(body.messages[0].content[0].text, /Escreva a ficha dele\.$/); assert.deepEqual(parts.at(-1), card); assert.ok(parts[0].who && 'Um geneticista.'.startsWith(parts[0].who));
 });
 
 test('a card without the essentials is asked for again; words without a card are an empty answer', async () => {

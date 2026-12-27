@@ -1,1 +1,1 @@
-{"mode": "script", "script": "bench/who.mjs", "args": ["--budget", "0.4"], "data": "results/who.json"}
+{"mode": "script", "script": "bench/who.mjs", "args": ["--budget", "0.5"], "data": "results/who.json"}
