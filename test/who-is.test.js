@@ -214,6 +214,12 @@ test('a secret identity: more thought from the start, and no article to follow',
   const more = await requestMore({ key: 'k', name: { name: 'Winter Soldier', secret: true }, card, context: { comic, lines, touched: [0] }, ask: answering(() => stream({ tool: 'show_more', input: { stories: [{ title: 'Captain America #1', when: 'before' }], sources: [{ url: 'https://en.wikipedia.org/wiki/The_Other_Name' }] } })).ask });
   assert.deepEqual([more.stories.length, more.sources], [1, []]);
 });
+test('the AI’s own notes are never shown; someone who only now appears has no earlier stories', async () => {
+  const answer = input => async (url, init) => { const tool = JSON.parse(init.body).tools[0].name; return stream({ tool, input: tool === 'show_who' ? { notes: 'Ele morre no fim.', name: 'X', who: 'Y' } : input }); }, seen = [];
+  const asked = (input, onPart) => requestCard({ key: 'k', name: { name: 'X' }, context: { comic, lines, touched: [0] }, wiki: WIKI, onPart, ask: request => askAssistant({ ...request, fetchImpl: answer(input) }) });
+  const debut = await asked({ notes: 'Ele morre no fim.', before: false, sofar: 'Estreia aqui.', relations: [{ with: 'A', text: 'b' }] }, part => seen.push(part)); assert.deepEqual([debut.sofar, debut.relations], ['', []]);
+  const known = await asked({ notes: 'Ele morre no fim.', before: true, sofar: 'Sumiu.', relations: [] }, part => seen.push(part)); assert.equal(known.sofar, 'Sumiu.'); assert.doesNotMatch(JSON.stringify([seen, debut, known]), /morre|Estreia aqui/);
+});
 test('an issue number is only shown when what was read has it', () => {
   const read = 'She first appeared in Uncanny X-Men #96 (1975). See issues 141 and 142, and Avengers #1–12.';
   assert.equal(sureNumbers('Em Uncanny X-Men #96 (1975), ela chega. Em Uncanny X-Men #150 (1981), some.', read), 'Em Uncanny X-Men #96 (1975), ela chega. Em Uncanny X-Men (1981), some.');
