@@ -109,16 +109,19 @@ const NO_SPOILERS = `Sem spoiler — a regra mais importante:
 - A história que ele está lendo é a desta edição (num volume, a da parte em que ele está). O que saiu antes dela, mesmo na mesma saga, ele já pode saber.
 - Não conte o papel dele na história que o leitor está lendo, nem nada do que acontece nela: isso ele descobre lendo. A ficha para no ponto em que essa história começa e nem fala desta edição.
 - Não conte nada do que vem depois dela: mortes, voltas, traições, casamentos, mudanças de lado, identidades reveladas.
-- Se algo sobre ele só é revelado nesta história ou depois dela (quem ele é de verdade, quem está por trás de alguma coisa), não conte e nem dê a entender que existe um segredo.`;
+- Se algo sobre ele só é revelado nesta história ou depois dela (quem ele é de verdade, o que ele esconde, quem está por trás de alguma coisa), não conte e nem dê a entender que existe um segredo.
+- O que se sabia dele até ali, conte como fato. Nada de "parecia", "era visto como", "todos achavam que", "supostamente" ou "até então": essas palavras fazem o leitor desconfiar do que vem.`;
 
 const WHAT_FOR = 'de um nome que o leitor encontrou num balão do quadrinho que está lendo, no app CloudPanels. Ele segurou o dedo no balão porque não conhece, ou não lembra, quem é ou o que é, e está parado no meio da leitura esperando a resposta. Pode ser de qualquer quadrinho do mundo: americano, mangá, franco-belga, brasileiro.';
 const FIELDS = {
   start: `- name: o nome pelo qual ele é mais conhecido até aqui, com o nome verdadeiro ou o codinome entre parênteses. Nunca um nome ou uma identidade que só aparece nesta história ou depois dela.
 - role: em poucas palavras, o que ele é e de onde, como "Vilão dos X-Men" ou "Cidade do Batman".
 - who: um resumo de quem ele é: o que faz, os poderes ou habilidades e de que lado está. De 2 a 4 frases curtas.
-- origin: a história de origem dele: de onde veio e como virou quem é (não quem o criou nem em que revista estreou). De 1 a 3 frases curtas.`,
-  past: `- sofar: o que aconteceu com ele nas histórias ANTERIORES e fez ele ter importância na história que o leitor está lendo. Primeiro entenda o balão que ele tocou, e conte o que explica por que falam dele, e desse jeito. Só as histórias que se ligam a esta, da mais antiga para a mais nova, até a última antes desta edição; cite pelo nome e pelo ano as que você sabe com certeza, como "em Mutant Massacre (1986)". Termine dizendo como ele estava logo antes desta edição: de que lado, onde, vivo, morto ou sumido. De 2 a 5 frases curtas.
-- relations: o que ele já viveu, nas histórias anteriores, com quem fala no balão e com os outros personagens desta página: até 3, primeiro quem fala no balão. with = o nome dessa pessoa; text = uma frase curta. Se nunca se encontraram antes, deixe essa pessoa de fora.`,
+- origin: a história de origem dele: de onde veio e como virou quem é. De 1 a 3 frases curtas.
+Só o que acontece dentro da história: nada de bastidores (quem o criou, em que revista estreou, por que o autor o fez assim, em quem foi inspirado, o que os leitores acharam).`,
+  past: `- sofar: o que aconteceu com ele nas histórias ANTERIORES e fez ele ter importância na história que o leitor está lendo. Primeiro entenda o balão que ele tocou, e conte o que explica por que falam dele, e desse jeito. Só as histórias que se ligam a esta, da mais antiga para a mais nova, até a última antes desta edição; cite pelo nome e pelo ano as que você sabe com certeza, como "em Mutant Massacre (1986)". Termine com a situação dele logo antes desta edição, como um fato: de que lado, onde, vivo, morto ou sumido. De 2 a 5 frases curtas.
+- relations: o que ele já viveu, nas histórias anteriores, com quem fala no balão e com os outros personagens desta página: até 3, primeiro quem fala no balão. with = o nome dessa pessoa; text = uma frase curta. Se nunca se encontraram antes, deixe essa pessoa de fora.
+Antes de escrever, decida em before: ele já apareceu em histórias anteriores a esta edição? Se não, sofar e relations ficam vazios, sem explicar isso.`,
 };
 const SAME_NAME = '- Primeiro descubra de quem se trata. O mesmo nome pode ser de personagens diferentes em universos, épocas e versões diferentes: use a revista, o ano, quem fala e as outras falas. A versão certa é a do universo desta revista (a linha principal, Ultimate, Absolute, um Elseworlds…).';
 const SURE = `- Revista, número e ano de cada acontecimento: só como estão nos trechos da Wikipédia, ou quando é um marco que qualquer fã sabe de cor. Quando o trecho conta o fato sem dizer em que revista ou ano foi, conte o fato do mesmo jeito, sem revista, sem número e sem ano. Um número ou um ano errado é pior do que nenhum.
@@ -161,7 +164,6 @@ ${SAME_NAME}
 - Pense bem antes de escrever. O que o balão está dizendo dele? Que histórias anteriores explicam isso, e qual foi a última antes desta edição? De que números e anos você tem certeza?
 - Junte o que você sabe de quadrinhos com os trechos da Wikipédia que vêm junto. Eles contam também o que vem depois da história que o leitor está lendo: pare antes dela. Se nem eles nem o que você sabe com certeza explicarem o que o balão diz dele, faça uma pesquisa com web_search antes de chamar show_past.
 ${SURE}
-- Se ele estreia nesta história ou só existe nela, mande sofar e relations vazios.
 - Não repita nem explique o que está escrito na página: isso ele já leu.
 - Equipe, lugar, objeto ou saga: o mesmo, adaptado (sofar = o que já aconteceu ali, com aquilo ou naquela saga; relations = a ligação de quem fala com aquilo).
 
@@ -195,11 +197,12 @@ const START = {
   who: { type: 'string', description: 'Resumo de quem ele é. Até 420 caracteres.' },
   origin: { type: 'string', description: 'A história de origem. Até 360 caracteres. Vazio se estreia nesta história.' },
 }, PAST = {
+  before: { type: 'boolean', description: 'true se ele já apareceu em histórias anteriores a esta edição (mesmo da mesma saga); false se estreia agora.' },
   sofar: { type: 'string', description: 'O que aconteceu nas histórias anteriores e fez ele importar nesta, com o nome de cada uma. Até 620 caracteres. Nada desta história nem do que vem depois.' },
   relations: { type: 'array', description: 'O que já viveu com quem está nesta página, nas histórias anteriores (até 3).', items: { type: 'object', properties: { with: { type: 'string' }, text: { type: 'string', description: 'Uma frase curta.' } }, required: ['with', 'text'] } },
 };
 const written = (name, properties, required) => ({ name, description: 'Mostra ao leitor. Chame uma vez só, com tudo.', eager_input_streaming: true, input_schema: { type: 'object', properties, required } });
-const START_TOOL = written('show_who', START, ['name', 'who']), PAST_TOOL = written('show_past', PAST, ['sofar', 'relations']), CARD_TOOL = written('show_card', { ...START, ...PAST }, ['name', 'who']);
+const START_TOOL = written('show_who', START, ['name', 'who']), PAST_TOOL = written('show_past', PAST, ['before', 'sofar', 'relations']), CARD_TOOL = written('show_card', { ...START, ...PAST }, ['name', 'who', 'before']);
 
 /**
  * An issue number is only shown when what was read has it ("#121", "issue 121"):
@@ -213,6 +216,8 @@ export function sureNumbers(text, sources) {
 const cleanStart = input => { const name = prose(input?.name, 90), who = prose(input?.who, 700); return name && who ? { name, role: prose(input.role, 80), who, origin: prose(input.origin, 600) } : null; };
 function cleanPast(input, sources = '') {
   if (!input || typeof input !== 'object' || (input.sofar == null && !Array.isArray(input.relations))) return null;
+  // (No earlier stories: nothing to tell, whatever was written.)
+  if (input.before === false) return { sofar: '', relations: [] };
   const relations = [];
   for (const item of Array.isArray(input.relations) ? input.relations : []) {
     const whom = prose(item?.with, 60), text = sureNumbers(prose(item?.text, 320), sources);
@@ -250,13 +255,14 @@ export function cardRequest(name, context = {}) {
   const guess = name.who && foldName(name.who) !== foldName(name.name) ? ` — deve ser ${clean(name.who, 90)}` : '';
   out.push('', `Nome que ele quer conhecer: "${clean(name.name, 80)}"${guess} (${KIND_NAME[name.kind] || KIND_NAME.other}${name.speaking ? '; é quem está falando no balão' : ''}).`);
   // (Found when the names were looked for: see namesPrompt.)
-  if (name.secret) out.push('Cuidado: quem ele é de verdade é um segredo que só esta história, ou uma depois dela, revela. Escreva como se só existisse o que já se sabia dele com este nome: nada do outro nome, da vida que teve antes, nem de uma ligação com alguém que entregue ou insinue o segredo. A primeira aparição e as histórias também são só as dele com este nome.');
+  if (name.secret) out.push('Cuidado: quem ele é de verdade é um segredo que só esta história, ou uma depois dela, revela. Escreva como se só existisse o que já se sabia dele com este nome: nada do outro nome, da vida que teve antes, nem de uma ligação com alguém que entregue ou insinue o segredo. O que ele já fez com este nome nas edições anteriores, conte normalmente. A primeira aparição e as histórias também são só as dele com este nome.');
   return out.join('\n');
 }
 
 // The AI's own JSON as it comes, with what it sometimes forgets put right: a
-// quotation mark inside a text (a title, say) that was not marked as part of it.
-// A text only ends before the next name, or the end of its object or list.
+// quotation mark inside a text (a title, say) that was not marked as part of it,
+// and nothing at all where a list is empty ("relations": }). A text only ends
+// before the next name, or the end of its object or list.
 function mended(source) {
   const ends = /^\s*(?:$|[}\]]|,\s*(?:$|"[A-Za-z_]*(?:$|"\s*(?:$|:))|\{))/, stack = []; let out = '', inString = false, isName = false, nameNext = false;
   for (let at = 0; at < source.length; at++) {
@@ -267,6 +273,7 @@ function mended(source) {
       else out += char === '\n' ? '\\n' : char < ' ' ? ' ' : char;
       continue;
     }
+    if ('}],'.includes(char) && /:\s*$/.test(out)) out += 'null'; else if ('}]'.includes(char)) out = out.replace(/,\s*$/, '');
     if (char === '"') { inString = true; isName = nameNext; }
     else if (char === '{') { stack.push('}'); nameNext = true; } else if (char === '[') { stack.push(']'); nameNext = false; }
     else if (char === '}' || char === ']') { stack.pop(); nameNext = false; }
