@@ -4,10 +4,9 @@
 // matter in the one being read. Never what happens in the comic being read, nor
 // anything after it. "More" adds the story before, others it appears in and its
 // first appearance, with the ones in the library ready to open. The assistant's
-// AI (the reader's own key) does it: the card at once, from what it knows (it
-// looks up only what it is not sure of), and shown while it is being written;
-// "More" checked on the web. Each name is asked once per comic and kept on this
-// device.
+// AI (the reader's own key) does it: the card from what Wikipedia says of the
+// name (read here, encyclopedia.js), shown while it is being written; "More"
+// checked on the web. Each name is asked once per comic and kept on this device.
 import { askAssistant, askWithImages } from './assistant.js';
 
 export const WHO_VERSION = 1;
@@ -26,12 +25,13 @@ export function namesPrompt() {
     'You find the names in the balloons of a comic book page, for a reader who may not know who or what they are.',
     'You get the comic and the numbered lines of the page: who says each one, and its words.',
     'Reply with JSON only (no other text, no code fence), in this shape:',
-    '{"names":[{"line":1,"name":"Chuck","who":"Professor X (Charles Xavier)","kind":"character"}],"speakers":[{"name":"Cyclops","who":"Cyclops (Scott Summers)","kind":"character"}]}',
+    '{"names":[{"line":1,"name":"Chuck","who":"Professor X (Charles Xavier)","kind":"character","wiki":"Professor X"}],"speakers":[{"name":"Cyclops","who":"Cyclops (Scott Summers)","kind":"character","wiki":"Cyclops (Marvel Comics)"}]}',
     'names: the names mentioned in each line.',
     '- name: as it is written in the line, in normal case, without the possessive ’s.',
     '- who: who or what it is, by the name it is best known by in this comic’s universe, with the real name or code name in brackets when the reader can already know it. Nicknames, surnames and first names count ("Chuck", "Summers", "Hank"). When you are not sure, repeat the name as written: never guess.',
     '- The reader is in the middle of this comic: when who someone really is, or another name of theirs, only comes out in this comic or in a later one, who is just the name as written, with no hint.',
     `- kind: one of ${WHO_KINDS.join(', ')}.`,
+    '- wiki: the title of the English Wikipedia article about it: its own ("Gwen Stacy"), or the list it is in ("List of One Piece characters"). The reader does not see it, so here any name may be used. Empty when you do not know of one.',
     '- Include characters, teams and organisations, fictional places and planets, named objects, weapons and powers, and past stories or events called by their name.',
     '- Leave out common words, forms of address without a name (sir, doctor, mom), exclamations (God, Jeez), brands, real cities and countries, days and months.',
     '- Each name once per line, at most 6 per line.',
@@ -53,20 +53,20 @@ export function parseNames(reply, lines) {
   let data = null;
   if (start >= 0 && end > start) { try { data = JSON.parse(text.slice(start, end + 1)); } catch { data = null; } }
   if (!data || typeof data !== 'object' || (!Array.isArray(data.names) && !Array.isArray(data.speakers))) throw Object.assign(new Error('The AI did not list the names of this page.'), { type: 'empty_answer' });
-  const kindOf = value => (WHO_KINDS.includes(value) ? value : 'other');
+  const kindOf = value => (WHO_KINDS.includes(value) ? value : 'other'), wikiOf = item => { const wiki = clean(item.wiki, 120); return wiki ? { wiki } : {}; };
   const perLine = lines.map(() => []);
   for (const item of Array.isArray(data.names) ? data.names.slice(0, 300) : []) {
     const at = Number(item?.line) - 1, name = clean(item?.name, 60), folded = foldName(name);
     if (!Number.isInteger(at) || !lines[at] || !folded || !spoken(lines[at])) continue;
     if (!` ${foldName(lines[at].text)} `.includes(` ${folded} `) && !foldName(lines[at].text).replace(/ /g, '').includes(folded.replace(/ /g, ''))) continue;
     if (perLine[at].length >= 6 || perLine[at].some(other => foldName(other.name) === folded)) continue;
-    perLine[at].push({ name, who: clean(item.who, 90) || name, kind: kindOf(item.kind) });
+    perLine[at].push({ name, who: clean(item.who, 90) || name, kind: kindOf(item.kind), ...wikiOf(item) });
   }
   const speakers = {};
   for (const item of Array.isArray(data.speakers) ? data.speakers.slice(0, 60) : []) {
     const name = clean(item?.name, 80), folded = foldName(name);
     if (!folded || !lines.some(line => spoken(line) && foldName(line.speaker) === folded) || /^(narrator|narrador|someone|unknown)$/i.test(name)) continue;
-    speakers[folded] = { name, who: clean(item.who, 90) || name, kind: kindOf(item.kind) };
+    speakers[folded] = { name, who: clean(item.who, 90) || name, kind: kindOf(item.kind), ...wikiOf(item) };
   }
   return { v: WHO_VERSION, lines: perLine, speakers };
 }
@@ -112,9 +112,10 @@ ${NO_SPOILERS}
 
 Precisão:
 - Primeiro descubra de quem se trata. O mesmo nome pode ser de personagens diferentes em universos, épocas e versões diferentes: use a revista, o ano, quem fala e as outras falas. A versão certa é a do universo desta revista (a linha principal, Ultimate, Absolute, um Elseworlds…).
-- Você conhece muito de quadrinhos: escreva com o que sabe com certeza e chame show_card direto. Pesquise antes, uma vez, com web_search, só quando não tiver certeza de quem é, quando ele for pouco conhecido ou quando não souber o que o trouxe até esta história.
+- Escreva a partir do artigo da Wikipédia que vem junto: tire dele a origem, as histórias, os anos e o que ele viveu com cada um. O que não está no artigo só entra se você tem certeza absoluta. Ele conta a vida inteira do personagem, também o que vem depois da história que o leitor está lendo: pare antes dela.
+- Se não vier artigo, ou se o que veio não for sobre ele, faça uma pesquisa com web_search antes de chamar show_card.
 - O número da edição só entra quando você tem certeza dele; sem certeza, cite a história só pelo nome e pelo ano.
-- Quem decide é você, com convicção. Nunca invente nomes, números, anos ou parentescos: o que não souber com certeza fica de fora, em vez de aparecer com dúvida.
+- Quem decide é você, com convicção. Nunca invente nomes, números, anos ou parentescos: o que não souber com certeza fica de fora, em vez de aparecer com dúvida. Nunca escreva na ficha que algo ficou de fora, nem por quê.
 - Se ele estreia nesta história ou só existe nela, diga isso em who com firmeza e deixe origin, sofar e relations vazios. Não repita o que está escrito na página: isso ele já leu.
 - Equipe, lugar, objeto ou saga: a mesma ficha, adaptada (origin = como surgiu; sofar = o que já aconteceu ali, com aquilo ou naquela saga; relations = a ligação de quem fala com aquilo).
 
@@ -193,6 +194,16 @@ export function partialJson(text) {
   return null;
 }
 
+/** What Wikipedia says of the name, for the AI to write from (`article` = { title, text }, of encyclopedia.js). */
+const articleText = article => (article?.text ? `\n\nArtigo da Wikipédia (em inglês, só os trechos que interessam): ${clean(article.title, 160)}\n"""\n${String(article.text).slice(0, 24000)}\n"""` : '\n\n(Não veio artigo da Wikipédia sobre ele.)');
+
+/** What to look for in the article: who is on the page, the series, the saga; the year; and a hint for the search. */
+export function articleWords(name, context = {}) {
+  const meta = context.comic?.metadata || {}, self = foldName(name?.who || name?.name), others = (context.others || []).filter(other => other && foldName(other) !== self);
+  return { about: [...others, meta.series, context.collection?.name, String(context.part?.label || '').replace(/#.*$/, '')].map(value => clean(value, 120)).filter(Boolean),
+    hint: clean(meta.series || meta.title || context.comic?.name, 80).replace(/\.[a-z0-9]{2,4}$/i, ''), year: Number(String(meta.year || meta.title || context.comic?.name || '').match(/\b(?:19|20)\d\d\b/)?.[0]) || 0 };
+}
+
 async function withTool(tool, take, { onPart, takePart, ...request }) {
   let result = null;
   const partial = onPart && takePart ? json => { if (result) return; const part = takePart(partialJson(json)); if (part) onPart(part); } : undefined;
@@ -204,10 +215,12 @@ async function withTool(tool, take, { onPart, takePart, ...request }) {
 }
 
 /** The card for one name. `onStatus('searching')` while the web is looked up; `onPart(card)` while it is being written. */
-export function requestCard({ key, name, context, language = 'en', web = true, signal, onStatus, onPart, ask = askAssistant }) {
+export function requestCard({ key, name, context, article = null, language = 'en', web = true, signal, onStatus, onPart, ask = askAssistant }) {
   if (!key) return Promise.reject(Object.assign(new Error('No AI key.'), { type: 'no_key' }));
-  return withTool(CARD_TOOL, cleanCard, { ask, key, web, signal, onPart, takePart: cleanCard, tools: {}, system: cardPrompt(language), limits: { searches: 1, pages: 0, answerTokens: 5000, rounds: 5, effort: 'low' },
-    messages: [{ role: 'user', text: `${cardRequest(name, context)}\n\nEscreva a ficha dele.` }], onText: (value, info) => { if (info?.searching) onStatus?.('searching'); } });
+  // (Where its facts come from goes with it.)
+  const sourced = card => card && { ...card, ...(article?.url ? { source: article.url } : {}) };
+  return withTool(CARD_TOOL, input => sourced(cleanCard(input)), { ask, key, web, signal, onPart, takePart: cleanCard, tools: {}, system: cardPrompt(language), limits: { searches: 1, pages: 0, answerTokens: 5000, rounds: 5, effort: 'low' },
+    messages: [{ role: 'user', text: `${cardRequest(name, context)}${articleText(article)}\n\nEscreva a ficha dele.` }], onText: (value, info) => { if (info?.searching) onStatus?.('searching'); } });
 }
 
 // ---- More: the other stories -----------------------------------------------------
@@ -233,7 +246,7 @@ Em cada história:
 ${NO_SPOILERS}
 
 Precisão:
-- Confirme com web_search a primeira aparição e as revistas, números e anos que vai citar. Uma pesquisa costuma bastar; faça outra só se faltar algo importante.
+- Escreva a partir do artigo da Wikipédia que vem junto (ele conta também o que vem depois da história que o leitor está lendo: cuidado) e confirme com web_search a primeira aparição e as revistas, números e anos que o artigo não disser. Uma pesquisa costuma bastar; faça outra só se faltar algo importante.
 - Quem decide é você, com convicção. Nunca invente: o que não der para confirmar fica de fora.
 
 Como escrever: em ${LANGUAGE_NAME[language] || LANGUAGE_NAME.en}, com frases curtas e palavras simples. Sem markdown.`;
@@ -279,11 +292,11 @@ export function cleanMore(input) {
 const partOfMore = input => (input ? cleanMore({ ...input, stories: (Array.isArray(input.stories) ? input.stories : []).filter(item => item?.when === 'after' || item?.when === 'before'), sources: [] }) : null);
 
 /** The other stories of a card; `onPart(more)` while they are being written. */
-export function requestMore({ key, name, card, context, language = 'en', web = true, signal, onStatus, onPart, ask = askAssistant }) {
+export function requestMore({ key, name, card, context, article = null, language = 'en', web = true, signal, onStatus, onPart, ask = askAssistant }) {
   if (!key) return Promise.reject(Object.assign(new Error('No AI key.'), { type: 'no_key' }));
   const told = [`Ficha que ele já leu: ${card.name}${card.role ? ` — ${card.role}` : ''}. ${card.who}`, card.sofar ? `Até aqui: ${card.sofar}` : ''].filter(Boolean).join('\n');
   return withTool(MORE_TOOL, cleanMore, { ask, key, web, signal, onPart, takePart: partOfMore, tools: {}, system: morePrompt(language), limits: { searches: 2, pages: 0, answerTokens: 5000, rounds: 5, effort: 'low' },
-    messages: [{ role: 'user', text: `${cardRequest(name, context)}\n\n${told}\n\nMande as outras histórias dele.` }], onText: (value, info) => { if (info?.searching) onStatus?.('searching'); } });
+    messages: [{ role: 'user', text: `${cardRequest(name, context)}\n\n${told}${articleText(article)}\n\nMande as outras histórias dele.` }], onText: (value, info) => { if (info?.searching) onStatus?.('searching'); } });
 }
 
 // ---- The other stories in the reader's library (found here, without the AI) --------

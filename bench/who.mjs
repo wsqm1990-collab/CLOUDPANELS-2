@@ -10,11 +10,13 @@
 // The key is read from the environment only; it is never printed or saved.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { askAssistant, askWithImages, buildLibraryIndex, ASSISTANT_MODEL } from '../src/assistant.js';
-import { requestNames, namesAt, requestCard, requestMore, comicLine, placeStories } from '../src/who-is.js';
+import { articleWords, requestNames, namesAt, requestCard, requestMore, comicLine, placeStories } from '../src/who-is.js';
+import { articleFor } from '../src/encyclopedia.js';
 import { costOf } from './prices.mjs';
 
 const here = new URL('.', import.meta.url).pathname;
 const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, i, all) => (value.startsWith('--') ? [...pairs, [value.slice(2), all[i + 1]?.startsWith('--') || all[i + 1] == null ? 'true' : all[i + 1]]] : pairs), []));
+// (--articles: only what Wikipedia gives for each name, without the AI.)
 const key = process.env.ANTHROPIC_API_KEY || '', budget = Number(args.budget) || 1, language = args.language || 'pt-BR';
 if (!/^sk-ant-/.test(key)) { console.error('ANTHROPIC_API_KEY is missing (it must be set as a GitHub Actions secret).'); process.exit(2); }
 
@@ -106,26 +108,41 @@ async function timed(job) {
 }
 
 const out = []; let spent = 0;
+if (args.articles) {
+  const { readArticle } = await import('../src/encyclopedia.js'), WIKI = { moira: 'Moira MacTaggert', winter: 'Bucky Barnes', gwen: 'Gwen Stacy', namor: 'Namor', jason: 'Jason Todd', guardians: 'Guardians of the Globe', genosha: 'Genosha', shanks: 'List of One Piece characters' };
+  const OTHERS = { moira: ['Magneto (Erik Lehnsherr)', 'Professor X (Charles Xavier)'], winter: ['Captain America (Steve Rogers)', 'Nick Fury'], gwen: ['Spider-Man (Peter Parker)', 'Mary Jane Watson', 'Harry Osborn'], namor: ['Black Panther (T’Challa)', 'Mister Fantastic (Reed Richards)'], jason: ['Batman (Bruce Wayne)', 'Alfred Pennyworth', 'Joker'], guardians: ['Omni-Man', 'Invincible (Mark Grayson)'], genosha: ['Beast (Hank McCoy)', 'Cyclops (Scott Summers)', 'Magneto'], shanks: ['Monkey D. Luffy', 'Garp'] };
+  for (const test of CASES) {
+    const name = { name: test.name, who: test.name, kind: 'character', wiki: WIKI[test.id] }, context = { comic: test.comic, others: OTHERS[test.id] || [] }, words = articleWords(name, context);
+    let at = Date.now(); const whole = WIKI[test.id] ? await readArticle(WIKI[test.id]).catch(error => ({ text: 'ERROR ' + error.message })) : null, direct = Date.now() - at;
+    at = Date.now(); const article = await articleFor({ name, ...words }), took = Date.now() - at;
+    at = Date.now(); const searched = await articleFor({ name: { ...name, wiki: '' }, ...words }), search = Date.now() - at;
+    out.push({ id: test.id, words, whole: { title: whole?.title, section: whole?.section, chars: whole?.text?.length || 0, ms: direct }, article: article && { ...article, ms: took }, searched: searched && { title: searched.title, chars: searched.text.length, ms: search } });
+    console.log(`${test.id}: whole ${whole?.title || 'none'} ${whole?.text?.length || 0} chars ${direct} ms · cut ${article ? article.text.length : 0} chars · by searching: ${searched?.title || 'none'} ${search} ms`);
+  }
+  mkdirSync(here + 'results', { recursive: true }); writeFileSync(here + 'results/who.json', JSON.stringify(out, null, 1)); process.exit(0);
+}
 for (const test of CASES.filter(c => only.includes(c.id))) {
   if (spent >= budget) { console.log(`${test.id}: skipped (budget)`); continue; }
   const names = await timed(log => requestNames({ key, lines: test.lines, comicLine: comicLine(test.comic), ask: params => askWithImages({ ...params, fetchImpl: log.fetch }) }));
   spent += names.cost.total;
   const found = names.result ? namesAt(names.result, test.lines, test.touched) : [];
   const name = found.find(item => item.name.toLowerCase().includes(test.name.toLowerCase())) || { name: test.name, who: test.name, kind: 'character' };
-  const context = { comic: test.comic, page: test.page, pageCount: test.pageCount, folder: test.comic.metadata.folder, lines: test.lines, touched: test.touched };
+  const context = { comic: test.comic, page: test.page, pageCount: test.pageCount, folder: test.comic.metadata.folder, lines: test.lines, touched: test.touched,
+    others: names.result ? [...new Set([...Object.values(names.result.speakers), ...names.result.lines.flat()].map(item => item.who))] : [] };
+  const readingAt = Date.now(), article = await articleFor({ name, ...articleWords(name, context) }), read = { ms: Date.now() - readingAt, title: article?.title || null, url: article?.url || null, text: article?.text || '' };
   // (--effort medium: to compare how much it thinks.)
   const asking = log => params => askAssistant({ ...params, limits: { ...params.limits, ...(args.effort ? { effort: args.effort } : {}) }, fetchImpl: log.fetch });
-  const card = await timed((log, onStatus, onPart) => requestCard({ key, name, context, language, onStatus, onPart, ask: asking(log) }));
+  const card = await timed((log, onStatus, onPart) => requestCard({ key, name, context, article, language, onStatus, onPart, ask: asking(log) }));
   spent += card.cost.total;
   let more = null;
   if (card.result && withMore.includes(test.id)) {
-    more = await timed((log, onStatus, onPart) => requestMore({ key, name, card: card.result, context, language, onStatus, onPart, ask: asking(log) }));
+    more = await timed((log, onStatus, onPart) => requestMore({ key, name, card: card.result, context, article, language, onStatus, onPart, ask: asking(log) }));
     if (more.result) more.result = placeStories(more.result, index, test.comic.id);
     spent += more.cost.total;
   }
   const said = [card.result, more?.result].filter(Boolean).map(value => JSON.stringify(value)).join('\n'), giveaway = test.giveaway && said.match(test.giveaway)?.[0];
-  out.push({ id: test.id, comic: test.comic.metadata.title, asked: test.name, found, picked: name, names, card, more, giveaway: giveaway || null });
-  console.log(`${test.id}: names ${names.error ? 'ERROR' : found.map(f => `${f.name}=${f.who}`).join(', ')} (${names.seconds}s) · card ${card.error ? 'ERROR ' + card.error.message : 'ok'} first ${card.firstAt} ms, all ${card.seconds}s, ${card.cost.searches} search, US$ ${card.cost.total.toFixed(4)}${more ? ` · more ${more.error ? 'ERROR ' + more.error.message : 'ok'} first ${more.firstAt} ms, all ${more.seconds}s, ${more.cost.searches} search, US$ ${more.cost.total.toFixed(4)}` : ''}${giveaway ? ` · POSSIBLE GIVEAWAY: ${giveaway}` : ''} (total US$ ${spent.toFixed(3)})`);
+  out.push({ id: test.id, comic: test.comic.metadata.title, asked: test.name, found, picked: name, names, article: read, card, more, giveaway: giveaway || null });
+  console.log(`${test.id}: names ${names.error ? 'ERROR' : found.map(f => `${f.name}=${f.who}`).join(', ')} (${names.seconds}s) · article ${read.title ? `"${read.title}" ${read.text.length} chars` : 'none'} ${read.ms} ms · card ${card.error ? 'ERROR ' + card.error.message : 'ok'} first ${card.firstAt} ms, all ${card.seconds}s, ${card.cost.searches} search, US$ ${card.cost.total.toFixed(4)}${more ? ` · more ${more.error ? 'ERROR ' + more.error.message : 'ok'} first ${more.firstAt} ms, all ${more.seconds}s, ${more.cost.searches} search, US$ ${more.cost.total.toFixed(4)}` : ''}${giveaway ? ` · POSSIBLE GIVEAWAY: ${giveaway}` : ''} (total US$ ${spent.toFixed(3)})`);
 }
 mkdirSync(here + 'results', { recursive: true });
 writeFileSync(here + 'results/who.json', JSON.stringify({ model: ASSISTANT_MODEL, language, version: readFileSync(new URL('../src/index.html', import.meta.url), 'utf8').match(/IPAD · ([0-9.]+)/)?.[1] || '', totalCost: Math.round(spent * 10000) / 10000, cases: out }, null, 1));

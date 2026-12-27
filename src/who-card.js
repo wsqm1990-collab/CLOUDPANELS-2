@@ -13,7 +13,7 @@ export const WHO_WORDS = Object.freeze({
     loading: name => `Looking up ${name}…`, checking: 'Checking the sources…',
     origin: 'Origin', sofar: 'The story so far', relation: 'Relation', speaker: 'speaking here',
     more: 'More', moreLoading: 'Looking for the other stories…', before: 'Before this one', also: 'Also appears in', first: 'First appearance', after: 'After this one',
-    open: 'Open', notInLibrary: 'Not found in your library', ask: 'Ask more', sources: 'Sources:', close: 'Close', retry: 'Try again',
+    open: 'Open', notInLibrary: 'Not found in your library', ask: 'Ask more', source: 'Source:', sources: 'Sources:', close: 'Close', retry: 'Try again',
     failed: why => `Could not find this out right now.${why ? ' ' + why : ''}`, noKey: 'This uses the assistant’s AI key. Add your key in Assistant first.',
     chatQuestion: (name, where, page) => `Who is ${name}? I am reading ${where}${page ? ` (page ${page})` : ''}.`,
   },
@@ -25,7 +25,7 @@ export const WHO_WORDS = Object.freeze({
     loading: name => `Pesquisando ${name}…`, checking: 'Conferindo nas fontes…',
     origin: 'Origem', sofar: 'Até aqui', relation: 'Relação', speaker: 'falando aqui',
     more: 'Mais', moreLoading: 'Procurando as outras histórias…', before: 'Antes desta', also: 'Também aparece em', first: 'Primeira aparição', after: 'Depois desta',
-    open: 'Abrir', notInLibrary: 'Não achei na sua biblioteca', ask: 'Perguntar mais', sources: 'Fontes:', close: 'Fechar', retry: 'Tentar de novo',
+    open: 'Abrir', notInLibrary: 'Não achei na sua biblioteca', ask: 'Perguntar mais', source: 'Fonte:', sources: 'Fontes:', close: 'Fechar', retry: 'Tentar de novo',
     failed: why => `Não deu para descobrir agora.${why ? ' ' + why : ''}`, noKey: 'Isto usa a chave da IA do assistente. Adicione sua chave no Assistente primeiro.',
     chatQuestion: (name, where, page) => `Quem é ${name}? Estou lendo ${where}${page ? ` (página ${page})` : ''}.`,
   },
@@ -37,7 +37,7 @@ export const WHO_WORDS = Object.freeze({
     loading: name => `Buscando a ${name}…`, checking: 'Comprobando en las fuentes…',
     origin: 'Origen', sofar: 'Hasta aquí', relation: 'Relación', speaker: 'hablando aquí',
     more: 'Más', moreLoading: 'Buscando las otras historias…', before: 'Antes de esta', also: 'También aparece en', first: 'Primera aparición', after: 'Después de esta',
-    open: 'Abrir', notInLibrary: 'No la encontré en tu biblioteca', ask: 'Preguntar más', sources: 'Fuentes:', close: 'Cerrar', retry: 'Reintentar',
+    open: 'Abrir', notInLibrary: 'No la encontré en tu biblioteca', ask: 'Preguntar más', source: 'Fuente:', sources: 'Fuentes:', close: 'Cerrar', retry: 'Reintentar',
     failed: why => `No se pudo averiguar ahora.${why ? ' ' + why : ''}`, noKey: 'Esto usa la clave de IA del asistente. Añade tu clave en el Asistente primero.',
     chatQuestion: (name, where, page) => `¿Quién es ${name}? Estoy leyendo ${where}${page ? ` (página ${page})` : ''}.`,
   },
@@ -63,6 +63,7 @@ export function createWhoCard({ parent, words, onPick, onMore, onOpen, onAsk, on
   // (The dot alone, after the words written so far.)
   const writingOn = () => { const line = make('p', 'reader-who-writing'); line.setAttribute('aria-hidden', 'true'); return line; };
   const failure = (message, part) => { const box = make('div', 'reader-who-failed'); box.append(make('p', '', message), press('reader-who-button', words().retry, () => onRetry?.(part))); return box; };
+  const linkTo = (label, url) => { const link = make('a', '', label); link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer'; return link; };
   function foot() { const box = make('div', 'reader-who-foot'), ask = press('reader-who-button', words().ask, () => onAsk?.()); ask.id = 'reader-who-ask'; box.append(ask); return box; }
   function storyRow(story, under) {
     const row = make('div', 'reader-who-story'), text = make('div');
@@ -98,6 +99,8 @@ export function createWhoCard({ parent, words, onPick, onMore, onOpen, onAsk, on
       const relations = relationsFor(card, speaker);
       if (relations.length) { const box = section(w.relation); for (const item of relations) { const line = make('p'); line.append(make('b', '', `${item.with}: `), document.createTextNode(item.text)); box.append(line); } body.append(box); }
       if (writing) { body.append(writingOn()); return; }
+      // (Only "Wikipedia": the article's name may be the very thing the comic hides.)
+      if (/^https:\/\/[a-z]+\.wikipedia\.org\//.test(card.source || '')) { const line = make('p', 'reader-who-sources', `${w.source} `); line.append(linkTo('Wikipedia', card.source)); body.append(line); }
       const more = press('reader-who-more', w.more, () => onMore?.()); more.id = 'reader-who-more'; more.setAttribute('aria-expanded', 'false');
       rest = make('div', 'reader-who-rest');
       body.append(more, rest, foot());
@@ -112,7 +115,7 @@ export function createWhoCard({ parent, words, onPick, onMore, onOpen, onAsk, on
       if (more.first) { const box = section(w.first); box.append(storyRow(more.first, [more.first.date, more.first.note].filter(Boolean).join(' · '))); rest.append(box); }
       if (more.sources.length) {
         const line = make('p', 'reader-who-sources', `${w.sources} `);
-        more.sources.forEach((source, index) => { const link = make('a', '', source.title); link.href = source.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; if (index) line.append(' · '); line.append(link); });
+        more.sources.forEach((source, index) => { if (index) line.append(' · '); line.append(linkTo(source.title, source.url)); });
         rest.append(line);
       }
       if (writing) rest.append(writingOn());
