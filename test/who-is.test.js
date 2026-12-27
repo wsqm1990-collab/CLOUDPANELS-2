@@ -190,7 +190,7 @@ test('who is on the page, for their articles: first who speaks in the balloon to
   assert.equal(peopleOn(names, lines, [0])[0].wiki, 'Cyclops (Marvel Comics)'); assert.deepEqual(peopleOn(null, lines, [0]), []);
 });
 
-const WIKI = { title: 'Mister Sinister', url: 'https://en.wikipedia.org/wiki/Mister_Sinister', start: 'Nathaniel Essex was a scientist.', past: 'He sends the Marauders.', text: 'All of it.', people: [{ name: 'Cyclops (Scott Summers)', text: 'Sinister watched the boy.' }] };
+const WIKI = { title: 'Mister Sinister', url: 'https://en.wikipedia.org/wiki/Mister_Sinister', start: 'Nathaniel Essex was a scientist.', past: 'He sends the Marauders.', known: 'All of it.', people: [{ name: 'Cyclops (Scott Summers)', text: 'Sinister watched the boy.' }] };
 test('the card from Wikipedia: its two parts at the same time, shown while they are written', async () => {
   const sent = [], parts = [], fetchImpl = async (url, init) => {
     const body = JSON.parse(init.body), tool = body.tools[0].name; sent.push(body);

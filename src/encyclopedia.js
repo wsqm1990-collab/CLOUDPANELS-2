@@ -70,13 +70,13 @@ function paragraphs(text) {
 
 /**
  * What to read of an article for one comic. `part`: 'start' (the opening, how the
- * life story begins, the powers), 'past' (the paragraphs that speak of what is at
+ * life story begins, the powers) or 'past' (the paragraphs that speak of what is at
  * hand — `about`: the people on the page and the saga, `series` — or of the years
- * just before it), or 'all'. Never what is only about later years, nor other
- * versions of the character unless the comic is theirs. In the article's order,
- * "[…]" where something was left out.
+ * just before it). Never what is only about later years, nor other versions of the
+ * character unless the comic is theirs. In the article's order, "[…]" where
+ * something was left out.
  */
-export function stretches(article, { part = 'all', about = [], name = '', series = '', year = 0, limit = 13000 } = {}) {
+export function stretches(article, { part = 'past', about = [], name = '', series = '', year = 0, limit = 9000 } = {}) {
   const found = sort(article, { about, name, series, year }); if (!found.length) return '';
   const open = found.filter(entry => !entry.out), life = open.filter(entry => entry.life), keep = new Set(); let used = 0;
   const take = entry => { if (!entry || keep.has(entry) || used + entry.item.text.length > limit) return; keep.add(entry); used += entry.item.text.length + 1; };
@@ -89,7 +89,6 @@ export function stretches(article, { part = 'all', about = [], name = '', series
       for (const entry of open) { if (used > 1500) break; take(entry); }
     }
     else {
-      if (part === 'all') [opening[0], ...life.slice(0, 3)].forEach(take);
       const score = entry => entry.hits * 2 + entry.near + (entry.life ? 1.5 : 0);
       for (const entry of open.filter(one => one.hits || one.near).sort((a, b) => score(b) - score(a) || b.order - a.order)) take(entry);
       // Room left: the life story as it goes, then the rest.
@@ -136,10 +135,10 @@ function laidOut(entries) {
 
 /**
  * What Wikipedia has for one name's card, cut for the comic being read:
- * { title, url, start, past, text, known, people: [{ name, text }] } — how the
- * story of the name begins, the part that leads to this comic, both together, the
- * whole article (to check facts against), and what the articles of `people` (who
- * is speaking to or of them) say of the name. Null when
+ * { title, url, start, past, known, people: [{ name, text }] } — how the story of
+ * the name begins, the part that leads to this comic, the whole article (to check
+ * facts against), and what the articles of `people` (who is speaking to or of
+ * them) say of the name. Null when
  * there is nothing, or it does not come in time: the card is then written without
  * it. `kept` keeps the articles of this session.
  */
@@ -159,6 +158,6 @@ export async function readAbout({ name, people = [], about = [], series = '', ye
     const cut = (part, limit) => (article ? stretches(article, { part, about, name: who, series, year, limit }) : '');
     const said = others.map((other, at) => ({ name: String(people[at].who || people[at].name), text: other && other.title !== article?.title ? mentions(other, { name: article ? `${who}/${plainTitle(article.title)}` : who, series, year }) : '' })).filter(item => item.text);
     const start = cut('start', 5000);
-    return start || said.length ? { title: article?.title || '', url: article?.url || '', start, past: cut('past', 9000), text: cut('all', 13000), known: article?.text || '', people: said } : null;
+    return start || said.length ? { title: article?.title || '', url: article?.url || '', start, past: cut('past', 9000), known: article?.text || '', people: said } : null;
   } finally { clearTimeout(timer); signal?.removeEventListener('abort', stop); }
 }

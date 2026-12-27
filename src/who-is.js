@@ -349,7 +349,7 @@ export function morePrompt(language = 'en') {
   return `Você completa a ficha de um nome que o leitor encontrou num balão do quadrinho que está lendo, no app CloudPanels: agora com as histórias em que ele aparece. Ele está parado no meio da leitura esperando.
 
 O que mandar (chame show_more uma vez só, com tudo; não escreva mais nada):
-- before: a história logo antes da que o leitor está lendo em que ele teve uma participação importante: a mais recente que ajuda a entender por que ele importa agora. note = uma frase curta com o que aconteceu com ele ali.
+- before: a história logo antes da que o leitor está lendo em que ele teve uma participação importante: a mais recente que ajuda a entender por que ele importa agora (se a ficha que ele já leu termina numa história, é essa). note = uma frase curta com o que aconteceu com ele ali.
 - stories: de 3 a 6 outras histórias importantes em que ele aparece, da mais antiga para a mais nova, sem repetir a de before, a primeira aparição nem a que ele está lendo. when = before (publicada antes da que ele está lendo) ou after (publicada depois). Nas anteriores, note com uma frase curta. Nas que vêm depois, sem note; deixe de fora as que o próprio título já conte o que acontece.
 - first: a primeira aparição dele. date = mês e ano de capa; note = só se houve antes uma aparição rápida (cameo), dizendo qual foi.
 - sources: até 3 páginas da pesquisa que confirmaram os dados (título e endereço).
@@ -416,7 +416,7 @@ export function requestMore({ key, name, card, context, wiki = null, language = 
   if (!key) return Promise.reject(Object.assign(new Error('No AI key.'), { type: 'no_key' }));
   const told = [`Ficha que ele já leu: ${card.name}${card.role ? ` — ${card.role}` : ''}. ${card.who}`, card.sofar ? `Até aqui: ${card.sofar}` : ''].filter(Boolean).join('\n');
   return withTool(MORE_TOOL, cleanMore, { ask, key, web, signal, onPart, takePart: partOfMore, tools: {}, system: morePrompt(language), limits: { searches: 2, pages: 0, answerTokens: 5000, rounds: 5, effort: 'low' },
-    messages: [{ role: 'user', text: `${cardRequest(name, context)}\n\n${told}${quoted('Artigo da Wikipédia sobre ele (em inglês, só trechos):', wiki?.text)}${peopleText(wiki)}\n\nMande as outras histórias dele.` }], onText: (value, info) => { if (info?.searching) onStatus?.('searching'); } });
+    messages: [{ role: 'user', text: `${cardRequest(name, context)}\n\n${told}${quoted('Artigo da Wikipédia sobre ele (em inglês, só trechos):', wiki?.start)}\n\nMande as outras histórias dele.` }], onText: (value, info) => { if (info?.searching) onStatus?.('searching'); } });
 }
 
 // ---- The other stories in the reader's library (found here, without the AI) --------
