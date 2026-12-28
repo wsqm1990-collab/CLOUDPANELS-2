@@ -110,7 +110,7 @@ const NO_SPOILERS = `Sem spoiler — a regra mais importante:
 - Não conte o papel dele na história que o leitor está lendo, nem nada do que acontece nela: isso ele descobre lendo. A ficha para no ponto em que essa história começa e nem fala desta edição.
 - Não conte nada do que vem depois dela: mortes, voltas, traições, casamentos, mudanças de lado, identidades reveladas.
 - Se algo sobre ele só é revelado nesta história ou depois dela (quem ele é de verdade, o que ele esconde, quem está por trás de alguma coisa), não conte e nem dê a entender que existe um segredo.
-- O que se sabia dele até ali, conte como fato. Nada de "parecia", "era visto como", "todos achavam que", "supostamente" ou "até então": essas palavras fazem o leitor desconfiar do que vem.`;
+- O que se sabia dele até ali, conte como fato. Nada de "parecia", "era visto como", "todos achavam que", "supostamente" ou "até então", em idioma nenhum ("seemed", "was believed to be", "supposedly"): essas palavras fazem o leitor desconfiar do que vem.`;
 
 const WHAT_FOR = 'de um nome que o leitor encontrou num balão do quadrinho que está lendo, no app CloudPanels. Ele segurou o dedo no balão porque não conhece, ou não lembra, quem é ou o que é, e está parado no meio da leitura esperando a resposta. Pode ser de qualquer quadrinho do mundo: americano, mangá, franco-belga, brasileiro.';
 const FIELDS = {
@@ -127,7 +127,7 @@ const SAME_NAME = '- Primeiro descubra de quem se trata. O mesmo nome pode ser d
 const SURE = `- Revista, número e ano de cada acontecimento: só como estão nos trechos da Wikipédia, ou quando é um marco que qualquer fã sabe de cor. Quando o trecho conta o fato sem dizer em que revista ou ano foi, conte o fato do mesmo jeito, sem revista, sem número e sem ano. Um número ou um ano errado é pior do que nenhum.
 - Quem decide é você, com convicção. Nunca invente nomes, números, anos ou parentescos: o que não souber com certeza fica de fora, em vez de aparecer com dúvida. Nunca escreva na ficha que algo ficou de fora, nem por quê.`;
 const howToWrite = language => `Como escrever:
-- Em ${LANGUAGE_NAME[language] || LANGUAGE_NAME.en}, com frases curtas e palavras simples, como um amigo que entende muito de quadrinhos. Sem markdown, sem links e sem falar das fontes.
+- Todos os campos em ${LANGUAGE_NAME[language] || LANGUAGE_NAME.en}, com frases curtas e palavras simples, como um amigo que entende muito de quadrinhos. Sem markdown, sem links e sem falar das fontes.
 - Personagens pelos nomes que os leitores desse idioma conhecem; títulos das revistas no original.`;
 
 /** The start of a card, from the article: who it is and where it comes from. */
@@ -331,8 +331,10 @@ async function withTool(tool, take, { onPart, takePart, ...request }) {
 export async function requestCard({ key, name, context, wiki = null, language = 'en', web = true, signal, onStatus, onPart, ask = askAssistant }) {
   if (!key) throw Object.assign(new Error('No AI key.'), { type: 'no_key' });
   const told = cardRequest(name, context), searching = (value, info) => { if (info?.searching) onStatus?.('searching'); };
+  // (Said again at the end: the instructions and the examples are in Portuguese.)
+  const inLanguage = `, em ${LANGUAGE_NAME[language] || LANGUAGE_NAME.en}.`;
   const asking = (system, text, limits) => ({ ask, key, web, tools: {}, system, limits: { pages: 0, answerTokens: 5000, rounds: 5, ...limits }, messages: [{ role: 'user', text }] });
-  if (!wiki?.start) return withTool(CARD_TOOL, cleanCard, { ...asking(cardPrompt(language), `${told}${peopleText(wiki)}\n\nEscreva a ficha dele.`, { searches: 1, effort: 'medium' }), signal, onText: searching, onPart, takePart: cleanCard });
+  if (!wiki?.start) return withTool(CARD_TOOL, cleanCard, { ...asking(cardPrompt(language), `${told}${peopleText(wiki)}\n\nEscreva a ficha dele${inLanguage}`, { searches: 1, effort: 'medium' }), signal, onText: searching, onPart, takePart: cleanCard });
   // (One of the two failing stops the other.)
   const both = new AbortController(), stop = () => both.abort(signal?.reason); signal?.addEventListener('abort', stop, { once: true }); if (signal?.aborted) stop();
   const sources = [wiki.known, wiki.start, wiki.past, ...(wiki.people || []).map(person => person.text)].filter(Boolean).join('\n'), checked = input => cleanPast(input, sources);
@@ -340,9 +342,9 @@ export async function requestCard({ key, name, context, wiki = null, language = 
   const show = () => { if (begun) onPart?.({ ...card, ...(moving ? {} : { pending: true }) }); };
   try {
     const [start, past] = await Promise.all([
-      withTool(START_TOOL, cleanStart, { ...asking(startPrompt(language), `${told}${quoted('Artigo da Wikipédia sobre ele (em inglês, só trechos):', wiki.start)}\n\nEscreva o começo da ficha dele.`, { searches: 0, effort: name.secret ? 'medium' : 'low' }), signal: both.signal,
+      withTool(START_TOOL, cleanStart, { ...asking(startPrompt(language), `${told}${quoted('Artigo da Wikipédia sobre ele (em inglês, só trechos):', wiki.start)}\n\nEscreva o começo da ficha dele${inLanguage}`, { searches: 0, effort: name.secret ? 'medium' : 'low' }), signal: both.signal,
         onPart: part => { Object.assign(card, part); begun = true; show(); }, takePart: cleanStart }),
-      withTool(PAST_TOOL, checked, { ...asking(pastPrompt(language), `${told}${quoted('Trechos do artigo da Wikipédia sobre ele (em inglês):', wiki.past)}${peopleText(wiki)}\n\nEscreva como ele chegou até esta história.`, { searches: 1, effort: 'medium' }), signal: both.signal, onText: searching,
+      withTool(PAST_TOOL, checked, { ...asking(pastPrompt(language), `${told}${quoted('Trechos do artigo da Wikipédia sobre ele (em inglês):', wiki.past)}${peopleText(wiki)}\n\nEscreva como ele chegou até esta história${inLanguage}`, { searches: 1, effort: 'medium' }), signal: both.signal, onText: searching,
         onPart: part => { if (!part.sofar && !part.relations.length) return; Object.assign(card, part); moving = true; show(); }, takePart: checked }),
     ]);
     return { ...card, ...start, ...past };
@@ -357,7 +359,7 @@ export function morePrompt(language = 'en') {
 
 O que mandar (chame show_more uma vez só, com tudo; não escreva mais nada):
 - before: a história logo antes da que o leitor está lendo em que ele teve uma participação importante: a mais recente que ajuda a entender por que ele importa agora (se a ficha que ele já leu termina numa história, é essa). note = uma frase curta com o que aconteceu com ele ali.
-- stories: de 3 a 6 outras histórias importantes em que ele aparece, da mais antiga para a mais nova, sem repetir a de before, a primeira aparição nem a que ele está lendo. when = before (publicada antes da que ele está lendo) ou after (publicada depois). Nas anteriores, note com uma frase curta. Nas que vêm depois, sem note; deixe de fora as que o próprio título já conte o que acontece.
+- stories: de 3 a 6 outras histórias importantes em que ele aparece, da mais antiga para a mais nova, sem repetir a de before, a primeira aparição nem a que ele está lendo. when = before (publicada antes da que ele está lendo) ou after (publicada depois). Nas anteriores, note com uma frase curta. Nas que vêm depois, sem note; deixe de fora as que o título, ou o simples fato de ele estar nelas, já conte o que acontece.
 - first: a primeira aparição dele. date = mês e ano de capa; note = só se houve antes uma aparição rápida (cameo), dizendo qual foi.
 - sources: até 3 páginas da pesquisa que confirmaram os dados (título e endereço).
 
@@ -425,7 +427,7 @@ export function requestMore({ key, name, card, context, wiki = null, language = 
   // (The pages looked at may name what the comic keeps secret.)
   const quiet = input => { const more = cleanMore(input); return more && name.secret ? { ...more, sources: [] } : more; };
   return withTool(MORE_TOOL, quiet, { ask, key, web, signal, onPart, takePart: partOfMore, tools: {}, system: morePrompt(language), limits: { searches: 2, pages: 0, answerTokens: 5000, rounds: 5, effort: 'low' },
-    messages: [{ role: 'user', text: `${cardRequest(name, context)}\n\n${told}${quoted('Artigo da Wikipédia sobre ele (em inglês, só trechos):', wiki?.start)}\n\nMande as outras histórias dele.` }], onText: (value, info) => { if (info?.searching) onStatus?.('searching'); } });
+    messages: [{ role: 'user', text: `${cardRequest(name, context)}\n\n${told}${quoted('Artigo da Wikipédia sobre ele (em inglês, só trechos):', wiki?.start)}\n\nMande as outras histórias dele, em ${LANGUAGE_NAME[language] || LANGUAGE_NAME.en}.` }], onText: (value, info) => { if (info?.searching) onStatus?.('searching'); } });
 }
 
 // ---- The other stories in the reader's library (found here, without the AI) --------
@@ -539,7 +541,8 @@ export function cardAsChat(card, more, { comic, page, words }) {
   if (card.sofar) parts.push(`**${words.sofar}:** ${card.sofar}`);
   if (card.relations?.length) parts.push(`**${words.relation}:** ${card.relations.map(item => `${item.with}: ${item.text}`).join(' ')}`);
   if (more?.before) parts.push(`**${words.before}:** ${storyTitle(more.before)}`);
-  if (more?.stories?.length) parts.push(`**${words.also}:** ${more.stories.map(storyTitle).join('; ')}`);
+  const earlier = (more?.stories || []).filter(story => story.when !== 'after');
+  if (earlier.length) parts.push(`**${words.also}:** ${earlier.map(storyTitle).join('; ')}`);
   if (more?.first) parts.push(`**${words.first}:** ${more.first.title}${more.first.date ? ` (${more.first.date})` : ''}`);
   return { question: words.chatQuestion(card.name, where, page), answer: parts.join('\n\n') };
 }

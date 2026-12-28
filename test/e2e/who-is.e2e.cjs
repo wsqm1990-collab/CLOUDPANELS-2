@@ -141,7 +141,7 @@ const library = { version: 1, progress: {}, retired: {}, favorites: [], readLate
       'the card: who, origin, the story so far, and the relation with who speaks first', shown);
     check(!/In this story/.test(shown), 'nothing about the role in the story being read');
     const told = asked.card[0]?.told || '';
-    check(/Revista que ele está lendo: The Return 01/.test(told) && /Página 1 de 3/.test(told) && /► Dr\. Watson: \\"If Moriarty is alive/.test(told) && /Não conte o papel dele na história que o leitor está lendo/.test(asked.card[0]?.system || '') && /português do Brasil/.test(asked.card[0]?.system || ''), 'the AI knows the comic, the page and the balloon, and must not tell the story being read', told.slice(0, 200));
+    check(/Revista que ele está lendo: The Return 01/.test(told) && /Página 1 de 3/.test(told) && /► Dr\. Watson: \\"If Moriarty is alive/.test(told) && /Não conte o papel dele na história que o leitor está lendo/.test(asked.card[0]?.system || '') && /Todos os campos em inglês \(English\)/.test(asked.card[0]?.system || '') && /Escreva o começo da ficha dele, em inglês \(English\)\./.test(told), 'the AI knows the comic, the page and the balloon, and must not tell the story being read', told.slice(0, 200));
     check(asked.wiki.join() === 'Professor Moriarty,Dr. Watson,Mycroft Holmes' && /He was a professor of mathematics/.test(told) && !/many films/.test(told) && /O que o artigo da Wikipédia sobre Dr\. John Watson diz dele:[^]*a false letter from Professor Moriarty/.test(asked.past[0]?.told || '') && !/He married/.test(asked.past[0]?.told || ''), 'written from Wikipedia: its article, and what the one speaking’s says of it', JSON.stringify(asked.wiki));
     check(await fits('#reader-who') && await tall(), 'the card fits a small phone');
 
@@ -149,9 +149,11 @@ const library = { version: 1, progress: {}, retired: {}, favorites: [], readLate
     await page.click('#reader-who-more'); await waitCard('Sources:');
     shown = await cardText();
     check(/Before this one \| The Final Problem \(1893\) \| Luta com Sherlock nas cataratas\. \| Open/.test(shown), 'the story before this one, in the library: Open', shown.slice(-420));
-    check(/The Greek Interpreter \(1893\) \| Só é citado\. \| Not found in your library/.test(shown) && /The Valley of Fear \(1915\) \| After this one \| Not found in your library/.test(shown) && !/NÃO PODE APARECER/.test(shown), 'others: what comes after only by its title', shown.slice(-420));
+    check(/The Greek Interpreter \(1893\) \| Só é citado\. \| Not found in your library/.test(shown) && /Show later stories \(may spoil\) \| Sources: Wikipedia$/.test(shown.replace(/ \| Ask more$/, '')) && !/Valley of Fear|After this one|NÃO PODE APARECER/.test(shown), 'others before it; that there are later ones is all it says of them', shown.slice(-420));
     check(/First appearance \| The Final Problem \(1893\) \| dezembro de 1893 \| Open/.test(shown) && /Sources: Wikipedia/.test(shown), 'the first appearance and the sources');
     check(asked.more.length === 1 && asked.more[0].tools.join() === 'show_more,web_search' && !/\[\[c2\]\]/.test(asked.more[0].told), 'the library is looked in here, not by the AI', asked.more[0]?.tools);
+    await page.click('.reader-who-later'); await page.waitForTimeout(200); shown = await cardText();
+    check(/After this one \| The Valley of Fear \(1915\) \| Not found in your library \| Sources: Wikipedia/.test(shown) && /The Greek Interpreter/.test(shown) && !/NÃO PODE APARECER|Show later stories/.test(shown), 'the later ones only when asked for, by their titles alone', shown.slice(-300));
     const scrolls = await page.evaluate(() => { const node = document.querySelector('#reader-who'); node.scrollTop = 9999; const head = document.querySelector('.reader-who-head').getBoundingClientRect(), box = node.getBoundingClientRect(); return node.scrollTop > 0 && Math.abs(head.top - box.top) < 3; });
     check(scrolls && await fits('#reader-who'), 'a long card scrolls, its name and × always in sight');
 
@@ -182,8 +184,12 @@ const library = { version: 1, progress: {}, retired: {}, favorites: [], readLate
     // 5. Kept on the device: again at once, also after the app opens again.
     await hold(780, 220); await waitNames(); await page.click('#reader-translation [data-who="Moriarty"]'); await waitCard('cataratas'); await page.click('#reader-who-more'); await waitCard('Sources:');
     check(asked.card.length === 2 && asked.more.length === 1 && asked.names.length === 1 && asked.page.length === 1, 'the same name again: nothing asked', JSON.stringify([asked.page.length, asked.names.length, asked.card.length, asked.more.length]));
-    await page.keyboard.press('Escape'); await page.waitForTimeout(200);
+    await page.click('.reader-who-later'); await page.keyboard.press('Escape'); await page.waitForTimeout(200);
     check(await cardText() === '' && await page.evaluate(() => document.querySelector('#reader').open), 'Escape closes only the card');
+    // Dismissed by the browser itself, without asking the page first (as Back may do): still only the card.
+    const bare = () => page.evaluate(() => document.querySelector('#reader').classList.contains('reader-immersive')), wasBare = await bare();
+    await hold(780, 220); await waitNames(); await page.click('#reader-translation [data-who="Moriarty"]'); await waitCard('cataratas'); await page.evaluate(() => document.querySelector('#reader').close()); await page.waitForTimeout(400);
+    check(await cardText() === '' && await page.evaluate(() => document.querySelector('#reader').open) && await pageNumber() === '1' && await bare() === wasBare, 'closed by the browser itself: only the card goes, the page stays as it was', JSON.stringify([wasBare, await bare()]));
     await start(); await openComic('The Return 01');
     await hold(780, 220); await waitNames(); await page.click('#reader-translation [data-who="Moriarty"]'); await waitCard('cataratas'); await page.click('#reader-who-more'); await waitCard('Sources:');
     check(asked.card.length === 2 && asked.more.length === 1 && asked.names.length === 1 && asked.page.length === 1, 'nor after the app opens again', JSON.stringify([asked.page.length, asked.names.length, asked.card.length, asked.more.length]));
@@ -217,7 +223,14 @@ const library = { version: 1, progress: {}, retired: {}, favorites: [], readLate
     const leave = async () => { await page.evaluate(() => { const popup = document.querySelector('.reader-popup'); [...popup.querySelectorAll('button')].find(button => /^(Done|Cancel|Close)$/.test(button.textContent))?.click(); }); await page.waitForTimeout(400); };
     await options();
     check(await page.locator('#reader-who-toggle').innerText() === 'Who is this? On' && await page.locator('#reader-translate-toggle').innerText() === 'Translate balloons: On', 'each has its own switch in Panel options');
-    await page.click('#reader-translate-toggle'); await page.waitForTimeout(300); await leave();
+    const languages = await page.evaluate(() => { const select = document.querySelector('#reader-who-language'); return { card: select?.value, title: select?.closest('label')?.firstChild?.textContent, choices: [...select?.options || []].map(item => item.textContent).join(), balloons: document.querySelector('#reader-translate-to')?.value }; });
+    check(languages.card === 'en' && languages.title === 'Card language' && languages.choices === 'Português (Brasil),Español,English' && languages.balloons === 'pt-BR', 'the card has a language of its own: the app’s, whatever the balloons are translated into', JSON.stringify(languages));
+    const asksSoFar = asked.card.length, again = async () => { await leave(); await hold(780, 220); await waitNames(); const said = await small(); await page.click('#reader-translation [data-who="Moriarty"]'); await waitCard('cataratas'); await page.keyboard.press('Escape'); await page.waitForTimeout(200); return said; };
+    await page.selectOption('#reader-who-language', 'pt-BR'); const translated = await again();
+    check(asked.card.length === asksSoFar + 1 && /Todos os campos em português do Brasil/.test(asked.card.at(-1).system) && /^Se Moriarty está vivo, Mycroft já sabe\. \| If Moriarty is alive/.test(translated), 'another language for the card: written again in it, and the translation stays as it was', JSON.stringify([asksSoFar, asked.card.length, translated]));
+    await options(); await page.selectOption('#reader-who-language', 'en'); await again();
+    check(asked.card.length === asksSoFar + 1, 'back to the first language: kept, nothing asked', asked.card.length);
+    await options(); await page.click('#reader-translate-toggle'); await page.waitForTimeout(300); await leave();
     await page.evaluate(() => new Promise(resolve => { const request = indexedDB.deleteDatabase('cloudpanels-read-aloud-v1'); request.onsuccess = request.onerror = request.onblocked = () => resolve(); }));
     await page.keyboard.press('ArrowRight'); await page.waitForTimeout(1500);
     await hold(780, 220); await waitNames(); shown = await small();
@@ -240,7 +253,7 @@ const library = { version: 1, progress: {}, retired: {}, favorites: [], readLate
     await tablet.locator('main button.folder-open', { hasText: 'Tests' }).first().click().catch(() => {}); await tablet.waitForTimeout(400);
     await tablet.locator('main button[aria-label$="The Return 01"]').first().click(); await tablet.waitForFunction(() => document.querySelector('#reader-image')?.naturalWidth > 0, null, { timeout: 15000 }); await tablet.waitForTimeout(800);
     await tablet.evaluate(() => document.querySelector('#reader-edit-panels').click()); await tablet.waitForSelector('#reader-who-toggle');
-    check(await tablet.locator('#reader-who-toggle').innerText() === 'Who is this? Off', 'off at first');
+    check(await tablet.locator('#reader-who-toggle').innerText() === 'Who is this? Off' && await tablet.locator('#reader-who-language').count() === 0, 'off at first, with no language to choose');
     await fresh.close();
   } catch (error) { results.push('SCRIPT ERROR ' + String(error.stack || error).split('\n').slice(0, 4).join(' ')); }
   await browser.close();
