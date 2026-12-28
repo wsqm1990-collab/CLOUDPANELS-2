@@ -1,0 +1,4 @@
+2026-12-28 11:11:52.284 App[10223:34520] DiskCookieStorage changing policy from 2 to 0, cookie file: file:///Users/runner/Library/Developer/CoreSimulator/Devices/B162E23C-3E15-4C71-AEEE-BEE2161DE1D6/data/Containers/Data/Application/7B1A423A-0E27-46F5-8841-9A7D75C3AB22/Library/Cookies/com.wsqm1990.cloudpanels.binarycookies
+⚡️  Loading app at capacitor://localhost...
+⚡️  WebView loaded
+com.wsqm1990.cloudpanels: 10223
