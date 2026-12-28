@@ -774,6 +774,8 @@ body { -webkit-touch-callout: none; -webkit-text-size-adjust: 100%; }
 .reader-who-more{display:flex;align-items:center;gap:8px;width:100%;margin-top:14px;padding:8px 0;border:0;border-top:1px solid #2a3a4e;border-radius:0;background:transparent;color:#c5ef62;text-align:left}
 .reader-who-more::after{content:"";width:8px;height:8px;margin-top:-4px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg)}
 .reader-who-more[aria-expanded="true"]{color:#9fb0c3;cursor:default}
+.reader-who-later{margin-top:10px;font-weight:500;color:#aebccb}
+.reader-who-part:focus{outline:none}
 .reader-who-rest:empty{display:none}
 .reader-who-rest .reader-who-part:first-child{margin-top:2px}
 .reader-who-button{padding:8px 14px;border:1px solid #c5ef6266;background:#c5ef6214;color:#dff5a4}
