@@ -445,6 +445,14 @@ test('the balloon translator starts off, follows the device language until chose
   const restored = new LibraryStore({storage: memory()}); restored.importBackup(s.exportBackup());
   assert.equal(restored.state.settings.readerTranslate, true); assert.equal(restored.state.settings.readerTranslateTo, 'es');
 });
+test('Who is this? starts off; its card follows the app’s language until another is chosen, apart from the translator’s', () => {
+  const s = new LibraryStore({storage: memory()});
+  assert.equal(s.state.settings.readerWho, false); assert.equal(s.state.settings.readerWhoLanguage, '');
+  s.setSettings({readerWho: true, readerWhoLanguage: 'pt-BR'}); s.setSettings({readerTranslateTo: 'es'}); assert.equal(s.state.settings.readerWhoLanguage, 'pt-BR'); assert.equal(s.state.settings.readerTranslateTo, 'es');
+  s.setSettings({readerWhoLanguage: 'klingon'}); assert.equal(s.state.settings.readerWhoLanguage, 'pt-BR', 'only the offered languages');
+  const restored = new LibraryStore({storage: memory()}); restored.importBackup(s.exportBackup());
+  assert.equal(restored.state.settings.readerWho, true); assert.equal(restored.state.settings.readerWhoLanguage, 'pt-BR');
+});
 test('enlarging balloons starts off and is kept once switched on', () => {
   const s = new LibraryStore({storage: memory()});
   assert.equal(s.state.settings.readerEnlargeBalloons, false);

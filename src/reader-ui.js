@@ -901,6 +901,8 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
     const device = String(navigator.language || '').toLowerCase();
     return device.startsWith('pt') ? 'pt-BR' : device.startsWith('es') ? 'es' : 'en';
   };
+  // The language of a name's card: the app's, unless another is chosen for it (the translator's is apart).
+  const whoInto = () => { const chosen = store.state.settings.readerWhoLanguage; return TRANSLATE_NAMES[chosen] ? chosen : TRANSLATE_NAMES[language()] ? language() : 'en'; };
   const translateLabels = () => language() === 'pt-BR'
     ? { title: 'Traduzir balões', note: 'Segure o dedo em um balão para ver a tradução (com o texto original). Usa a IA do assistente, com a sua chave: quase nada se a página já foi lida em voz alta; senão, cerca de 1 centavo de dólar por página, uma vez só (fica guardado neste aparelho).', into: 'Traduzir para', working: 'Traduzindo…', none: 'Nenhum balão aqui. Segure o dedo em cima de um balão.', failed: why => `Não deu para traduzir agora.${why ? ' ' + why : ''}`, noKey: 'O tradutor usa a chave da IA do assistente. Adicione sua chave no Assistente primeiro.' }
     : language() === 'es'
@@ -2036,16 +2038,17 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
       switched('reader-enlarge-toggle', applyEnlarge);
     }, enlargeOn());
     enlargeToggle.id = 'reader-enlarge-toggle'; enlargeToggle.setAttribute('aria-pressed', String(enlargeOn()));
-    if (translateOn()) {
-      const intoField = document.createElement('label'); intoField.className = 'reader-navigation-setting'; intoField.textContent = words.into;
-      const intoSelect = document.createElement('select'); intoSelect.id = 'reader-translate-to';
-      for (const [value, label] of TRANSLATE_CHOICES) { const option = document.createElement('option'); option.value = value; option.textContent = label; intoSelect.append(option); }
-      intoSelect.value = translateTo(); intoField.append(intoSelect); menu.append(intoField);
-      intoSelect.addEventListener('change', () => {
-        try { store.setSettings({ readerTranslateTo: intoSelect.value }); checkSaved(); observePersistence(); }
+    const languageField = (id, title, value, setting) => {
+      const field = document.createElement('label'); field.className = 'reader-navigation-setting'; field.textContent = title;
+      const select = document.createElement('select'); select.id = id;
+      for (const [choice, label] of TRANSLATE_CHOICES) { const option = document.createElement('option'); option.value = choice; option.textContent = label; select.append(option); }
+      select.value = value; field.append(select); menu.append(field);
+      select.addEventListener('change', () => {
+        try { store.setSettings({ [setting]: select.value }); checkSaved(); observePersistence(); }
         catch (error) { statusMessage(error?.message || text().storage, true); }
       });
-    }
+    };
+    if (translateOn()) languageField('reader-translate-to', words.into, translateTo(), 'readerTranslateTo');
     // Who is this?: off unless chosen here, kept on this device.
     const who = whoWords(), whoNote = document.createElement('p'); whoNote.style.cssText = 'font-size:12px;color:#bac8d7;line-height:1.6;margin-top:14px;'; whoNote.textContent = who.note;
     const whoRow = document.createElement('div'); whoRow.className = 'row'; menu.append(whoNote, whoRow);
@@ -2055,6 +2058,7 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
       switched('reader-who-toggle', applyTranslate);
     }, whoOn());
     whoToggle.id = 'reader-who-toggle'; whoToggle.setAttribute('aria-pressed', String(whoOn()));
+    if (whoOn()) languageField('reader-who-language', who.into, whoInto(), 'readerWhoLanguage');
     menu.append(enlargeNote, enlargeRow);
     // Balloon by balloon (with Enlarge balloons on): off, by tapping the corners, or by itself.
     if (enlargeOn()) {
@@ -2758,7 +2762,7 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
   }
   const whoFailed = error => (error?.type === 'no_key' ? whoWords().noKey : whoWords().failed(friendlyError(error, language()) || ''));
   function whoAbout() {
-    const { context, names, active } = whoState, name = names[active], into = translateTo();
+    const { context, names, active } = whoState, name = names[active], into = whoInto();
     return { name, context, language: into, key: whoKey({ comic: context.comic, name, language: into, part: context.part, page: context.page, pageCount: context.pageCount }), web: assistantStore.options.web !== false };
   }
   // What Wikipedia says of the name (the same article serves its card and its other stories).
@@ -3707,12 +3711,13 @@ export function createReaderController({ store, onChange, onActivity, onCoverFir
   dialog.addEventListener('cancel', dismissReaderControls);
   dialog.addEventListener('close', () => {
     if (dialog.open || !comic) return;
-    const mySession = serial;
     // An unexpected native dismissal keeps the book, decoded page and progress
     // in this same session. Explicit Library/close() clear comic before closing.
+    // (With a name's card open, it was meant for the card: only that goes.)
+    const mySession = serial, card = whoCard.isOpen; if (card) closeWho();
     requestAnimationFrame(() => {
       if (serial !== mySession || !comic || dialog.open) return;
-      try { dialog.showModal(); setImmersive(false); syncViewport(); stage.focus({ preventScroll: true }); }
+      try { dialog.showModal(); if (!card) setImmersive(false); syncViewport(); stage.focus({ preventScroll: true }); }
       catch { /* Navigation away may make the document temporarily inactive. */ }
     });
   });

@@ -64,7 +64,7 @@ test('the rules: who, origin and the earlier stories; never the story being read
     assert.match(prompt, /Não conte nada do que vem depois dela/); assert.match(prompt, /não conte e nem dê a entender que existe um segredo/); assert.match(prompt, /Nunca invente/);
   }
   assert.match(card, /sofar: o que aconteceu com ele nas histórias ANTERIORES e fez ele ter importância na história que o leitor está lendo/);
-  assert.match(card, /origin: a história de origem/); assert.match(card, /primeiro quem fala no balão/); assert.match(card, /Em português do Brasil/);
+  assert.match(card, /origin: a história de origem/); assert.match(card, /primeiro quem fala no balão/); assert.match(card, /Todos os campos em português do Brasil/); assert.match(startPrompt('en'), /Todos os campos em inglês \(English\)/); assert.match(pastPrompt('es'), /Todos os campos em espanhol/);
   assert.match(card, /Nunca um nome ou uma identidade que só aparece nesta história ou depois dela/); assert.match(namesPrompt(), /only comes out in this comic or in a later one, who is just the name as written, with no hint/);
   assert.match(more, /Nas que vêm depois, sem note/); assert.match(more, /em inglês \(English\)/);
   // The two parts of a card: each asks for its own.
@@ -203,7 +203,7 @@ test('the card from Wikipedia: its two parts at the same time, shown while they 
   assert.equal(sent.length, 2); const [start, past] = ['show_who', 'show_past'].map(name => sent.find(body => body.tools[0].name === name)), said = body => body.messages[0].content[0].text;
   assert.deepEqual(start.tools.map(tool => tool.name), ['show_who'], 'who it is: no web'); assert.deepEqual(past.tools.map(tool => tool.name), ['show_past', 'web_search']); assert.equal(past.tools[1].max_uses, 1); assert.ok(sent.every(body => body.tools[0].eager_input_streaming));
   assert.deepEqual([start.output_config.effort, past.output_config.effort], ['low', 'medium']);
-  assert.match(said(start), /<artigo>\nNathaniel Essex was a scientist\.\n<\/artigo>\n\nEscreva o começo da ficha dele\.$/); assert.doesNotMatch(said(start), /Marauders/);
+  assert.match(said(start), /<artigo>\nNathaniel Essex was a scientist\.\n<\/artigo>\n\nEscreva o começo da ficha dele, em português do Brasil\.$/); assert.doesNotMatch(said(start), /Marauders/);
   assert.match(said(past), /He sends the Marauders\.[^]*O que o artigo da Wikipédia sobre Cyclops \(Scott Summers\) diz dele:\n<artigo>\nSinister watched the boy\./);
   // Its words as they came: nothing before there is something to read; the second part marked as still to come.
   assert.ok(parts.length > 8); assert.ok(parts.every(part => part.name === 'Mister Sinister' && part.who)); assert.equal(parts[0].pending, true); assert.equal(parts.at(-1).pending, undefined);
@@ -243,7 +243,7 @@ test('one part failing stops the card; a name Wikipedia has nothing on is looked
   assert.equal(card.name, 'Mister Sinister'); assert.equal(card.source, undefined); assert.equal(ai.sent.length, 1);
   const body = ai.sent[0], tools = Object.fromEntries(body.tools.map(tool => [tool.name, tool]));
   assert.deepEqual(Object.keys(tools).sort(), ['show_card', 'web_search'], 'one search at most, and no whole pages'); assert.equal(tools.web_search.max_uses, 1); assert.equal(body.max_tokens, 5000);
-  assert.match(body.messages[0].content[0].text, /Escreva a ficha dele\.$/); assert.deepEqual(parts.at(-1), card); assert.ok(parts[0].who && 'Um geneticista.'.startsWith(parts[0].who));
+  assert.match(body.messages[0].content[0].text, /Escreva a ficha dele, em português do Brasil\.$/); assert.deepEqual(parts.at(-1), card); assert.ok(parts[0].who && 'Um geneticista.'.startsWith(parts[0].who));
 });
 
 test('a card without the essentials is asked for again; words without a card are an empty answer', async () => {
@@ -267,7 +267,8 @@ test('the other stories, while they are written: none of what comes after gives 
 
 test('handed to the assistant as a question and its answer', () => {
   const card = cleanCard({ name: 'Mister Sinister', role: 'Vilão dos X-Men', who: 'Um geneticista.', origin: 'Era vitoriana.', sofar: 'Massacre.', relations: [{ with: 'Cyclops', text: 'O observa.' }] });
-  const chat = cardAsChat(card, { before: { title: 'Uncanny X-Men #210', year: '1986' }, stories: [{ title: 'A', year: '1990' }, { title: 'B' }], first: { title: 'Uncanny X-Men #221', date: 'setembro de 1987' } }, { comic, page: 12, words: WHO_WORDS.en });
+  const chat = cardAsChat(card, { before: { title: 'Uncanny X-Men #210', year: '1986' }, stories: [{ title: 'A', year: '1990', when: 'before' }, { title: 'B' }, { title: 'The Return of Sinister', year: '1994', when: 'after' }], first: { title: 'Uncanny X-Men #221', date: 'setembro de 1987' } }, { comic, page: 12, words: WHO_WORDS.en });
+  assert.doesNotMatch(chat.answer, /Return of/, 'nothing of what comes after');
   assert.equal(chat.question, 'Who is Mister Sinister? I am reading Uncanny X-Men 221 (page 12).');
   assert.equal(chat.answer, '**Mister Sinister** — Vilão dos X-Men\n\nUm geneticista.\n\n**Origin:** Era vitoriana.\n\n**The story so far:** Massacre.\n\n**Relation:** Cyclops: O observa.\n\n**Before this one:** Uncanny X-Men #210 (1986)\n\n**Also appears in:** A (1990); B\n\n**First appearance:** Uncanny X-Men #221 (setembro de 1987)');
   for (const lang of ['en', 'pt-BR', 'es']) assert.deepEqual(Object.keys(WHO_WORDS[lang]), Object.keys(WHO_WORDS.en), `every text in ${lang}`);
