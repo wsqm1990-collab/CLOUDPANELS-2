@@ -1,1 +1,1 @@
-{"mode": "script", "script": "bench/who.mjs", "args": ["--only", "moira,winter,jason,namor", "--budget", "0.2"], "data": "results/who.json"}
+{"mode": "script", "script": "bench/who.mjs", "args": ["--only", "moira,winter,jason", "--more", "jason", "--language", "en", "--budget", "0.25"], "data": "results/who.json"}

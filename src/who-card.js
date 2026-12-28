@@ -6,7 +6,7 @@ import { relationsFor, storyTitle } from './who-is.js';
 
 export const WHO_WORDS = Object.freeze({
   en: {
-    title: 'Who is this?', on: 'On', off: 'Off',
+    title: 'Who is this?', into: 'Card language', on: 'On', off: 'Off',
     note: 'Press and hold a balloon: the names in it show too (under the translation, if it is on). Tap a name for a short card: who it is, the origin and what happened in earlier stories. Nothing about the story you are reading, so no spoilers. Reads Wikipedia and uses the assistant’s AI with your key: a few cents per name, once (kept on this device). Off, nothing changes.',
     looking: 'Looking for names…', none: 'No names in this balloon.', namesFailed: 'Could not look for names right now.', speaking: 'speaking',
     loading: name => `Looking up ${name}…`, checking: 'Checking the sources…', earlier: 'Looking at the earlier stories…',
@@ -17,7 +17,7 @@ export const WHO_WORDS = Object.freeze({
     chatQuestion: (name, where, page) => `Who is ${name}? I am reading ${where}${page ? ` (page ${page})` : ''}.`,
   },
   'pt-BR': {
-    title: 'Quem é?', on: 'Ligado', off: 'Desligado',
+    title: 'Quem é?', into: 'Idioma da ficha', on: 'Ligado', off: 'Desligado',
     note: 'Segure o dedo em um balão: os nomes que estão nele também aparecem (embaixo da tradução, se ela estiver ligada). Toque num nome para ver uma ficha curta: quem é, a origem e o que aconteceu nas histórias anteriores. Nada da história que você está lendo, então sem spoiler. Lê a Wikipédia e usa a IA do assistente, com a sua chave: alguns centavos por nome, uma vez só (fica guardado neste aparelho). Desligado, nada muda.',
     looking: 'Procurando nomes…', none: 'Nenhum nome neste balão.', namesFailed: 'Não deu para procurar os nomes agora.', speaking: 'falando',
     loading: name => `Pesquisando ${name}…`, checking: 'Conferindo nas fontes…', earlier: 'Olhando as histórias anteriores…',
@@ -28,7 +28,7 @@ export const WHO_WORDS = Object.freeze({
     chatQuestion: (name, where, page) => `Quem é ${name}? Estou lendo ${where}${page ? ` (página ${page})` : ''}.`,
   },
   es: {
-    title: '¿Quién es?', on: 'Activado', off: 'Desactivado',
+    title: '¿Quién es?', into: 'Idioma de la ficha', on: 'Activado', off: 'Desactivado',
     note: 'Mantén el dedo sobre un globo: también se ven los nombres que hay en él (debajo de la traducción, si está activada). Toca un nombre para ver una ficha corta: quién es, su origen y lo que pasó en historias anteriores. Nada de la historia que estás leyendo, así que sin spoilers. Lee la Wikipedia y usa la IA del asistente, con tu clave: unos céntimos por nombre, una sola vez (se guarda en este dispositivo). Desactivado, nada cambia.',
     looking: 'Buscando nombres…', none: 'No hay nombres en este globo.', namesFailed: 'No se pudieron buscar los nombres ahora.', speaking: 'hablando',
     loading: name => `Buscando a ${name}…`, checking: 'Comprobando en las fuentes…', earlier: 'Mirando las historias anteriores…',
